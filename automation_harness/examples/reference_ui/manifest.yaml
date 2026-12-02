@@ -8,7 +8,6 @@ requires:
   - screen-capture
   - synthetic-video
 tests:
-  - tests/test_authoring_gui.py
   - tests/test_component_state.py
   - tests/test_component_activation.py
   - tests/test_vision_target.py

@@ -1,0 +1,12 @@
+schema_version = 1
+
+[selection]
+profile = "desktop"
+include = []
+exclude = []
+
+[environment]
+python = "/usr/bin/python3.12"
+venv = "../../../.automation-harness-desktop-venv"
+manifest = "../../../.automation-harness-desktop-manifest.json"
+system_site_packages = true

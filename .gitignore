@@ -16,6 +16,9 @@ runs/
 logs/
 recording-debug/
 .automation-harness-env
+.automation-harness-*-venv/
+.automation-harness-*-manifest.json
+.automation-harness-*.journal.json
 
 # Unapproved visual-baseline review artifacts
 visual/.staging/
