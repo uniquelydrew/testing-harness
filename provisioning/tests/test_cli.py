@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from provisioning.cli import main
 
 
@@ -18,3 +20,19 @@ manifest = "managed-manifest.json"
     assert '"resolved_capabilities": [' in capsys.readouterr().out
     assert not (tmp_path / "managed-venv").exists()
     assert not (tmp_path / "managed-manifest.json").exists()
+
+
+def test_update_requires_explicit_existing_installation_selector(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--update"])
+
+    assert error.value.code == 2
+    assert "--update requires --config or --manifest" in capsys.readouterr().err
+
+
+def test_dry_run_requires_config_and_cannot_enter_gui(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--dry-run"])
+
+    assert error.value.code == 2
+    assert "--dry-run requires --config" in capsys.readouterr().err

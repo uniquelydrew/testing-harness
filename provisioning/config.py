@@ -95,18 +95,25 @@ def load(path: Path) -> DesiredState:
     environment = _expect_table(raw.get("environment"), "environment")
     _unknown(environment, {"python", "venv", "manifest", "system_site_packages"}, "environment")
     base = path.parent
-    def resolve(name: str, default: str) -> Path:
+    def resolve(name: str, default: str, *, reject_symlinks: bool = False) -> Path:
         value = environment.get(name, default)
         if not isinstance(value, str) or not value:
             raise ConfigurationError(f"environment.{name} must be a non-empty path")
-        return (base / value).resolve() if not Path(value).is_absolute() else Path(value).resolve()
+        candidate = base / value if not Path(value).is_absolute() else Path(value)
+        if reject_symlinks:
+            current = candidate
+            while current != current.parent:
+                if current.is_symlink():
+                    raise ConfigurationError(f"environment.{name} must not traverse a symlink: {current}")
+                current = current.parent
+        return candidate.resolve()
     system_site_packages = environment.get("system_site_packages", False)
     if not isinstance(system_site_packages, bool):
         raise ConfigurationError("environment.system_site_packages must be true or false")
     return DesiredState(path, profile, include, exclude, Environment(
         resolve("python", "/usr/bin/python3.12"),
-        resolve("venv", ".automation-harness-venv"),
-        resolve("manifest", ".automation-harness-manifest.json"),
+        resolve("venv", ".automation-harness-venv", reject_symlinks=True),
+        resolve("manifest", ".automation-harness-manifest.json", reject_symlinks=True),
         system_site_packages,
     ))
 

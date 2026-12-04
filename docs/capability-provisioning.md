@@ -32,8 +32,15 @@ plan without creating files, locks, environments, or launching a GUI:
 ./setup.sh --config provisioning/examples/core.toml --dry-run
 ```
 
+Before a mutating run, setup checks available space for managed snapshots,
+writability of each managed target's existing parent, and the host tools needed
+by selected native or Java providers. The resulting preflight report is stored
+in the successful manifest. Privilege is deliberately deferred to a provider:
+core-only setup never requests elevated access, while a selected native
+provider requests noninteractive authorized `sudo` only if it needs host RPMs.
+
 Provisioning execution, update/rollback transactions, and optional GUI/CLI
-selection are being added incrementally. Core provisioning creates the selected
+selection share one engine and desired-state model. Core provisioning creates the selected
 virtual environment, installs the harness without interactive package input,
 qualifies the `automation-run` entry point, and atomically records a manifest.
 The optional providers install their own dependencies or build their existing
@@ -44,9 +51,17 @@ agent options.
 to agree on the environment, system-site-packages policy, and resolved
 capabilities. Capability changes are deliberately rejected during update until
 incremental expansion has its own reconciliation path. Failures restore the
-managed virtual environment and manifest snapshot. `--rollback --config PATH`
+managed virtual environment, manifest snapshot, and any selected shared Java
+agent build directories. `--rollback --config PATH`
 recovers a pending journal stored alongside the manifest; a pending journal
 blocks ordinary mutations.
+
+Each successful manifest records the resolved capability set, observed platform
+and interpreter, individual qualification outcomes, a fingerprint of the
+packaging, provisioning, and Java-agent source inputs, and SHA-256 hashes of
+selected Swing/JavaFX artifacts. It also records the actual installed Python
+distribution versions observed from the managed venv. It records observed results; it is not a
+reproducible dependency lock.
 
 ## Interactive selection
 
@@ -58,7 +73,11 @@ managed files under `~/.local/share/automation-harness`, so neither is placed
 inside the checkout. Use `./setup.sh --gui` to require the optional Tkinter
 selector; without `--gui`, unavailable Tkinter/display support emits a clear
 terminal-fallback message. The GUI is intentionally not required for headless
-RHEL installations.
+RHEL installations. After confirmation, the GUI runs the same engine on a
+worker thread, displays provisioning and qualification progress, and offers
+cancellation. Cancellation is honored between provider commands and restores
+managed filesystem targets; it cannot safely interrupt an in-progress package
+manager or compiler command.
 
 Real RHEL 8.9/Python 3.12 host-package and live-desktop qualification remains
 pending; a plan or import check is not reported as live qualification.

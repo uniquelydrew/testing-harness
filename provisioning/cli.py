@@ -27,6 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.manifest and not args.update:
         parser().error("--manifest is only valid with --update")
+    if args.update and not args.config and not args.manifest:
+        parser().error("--update requires --config or --manifest")
+    if args.dry_run and not args.config:
+        parser().error("--dry-run requires --config")
     if args.rollback and not args.config:
         parser().error("--rollback requires --config")
     if (args.cli or args.gui) and args.config:

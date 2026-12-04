@@ -52,3 +52,22 @@ profile = "core"
 unexpected = true
 [environment]
 """))
+
+
+def test_rejects_managed_path_through_symlink(tmp_path: Path) -> None:
+    target = tmp_path / "actual"
+    target.mkdir()
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are unavailable on this test host")
+    with pytest.raises(ConfigurationError, match="must not traverse a symlink"):
+        load(write_config(tmp_path, """
+schema_version = 1
+[selection]
+profile = "core"
+[environment]
+venv = "linked/venv"
+manifest = "manifest.json"
+"""))

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from provisioning.config import load
-from provisioning.engine import ProvisioningError, execute
+from provisioning.engine import ProvisioningError, _fingerprint, execute
 
 
 def desired(tmp_path: Path, profile: str = "core"):
@@ -40,6 +40,7 @@ def test_execution_writes_manifest_and_uses_noninteractive_commands(tmp_path: Pa
     result = execute(state, root=root, runner=runner)
 
     assert result["resolved_capabilities"] == ["core"]
+    assert result["resolved_dependency_versions"] == {}
     assert state.environment.manifest.is_file()
     assert any("--system-site-packages" in command for command in commands)
     assert not state.environment.manifest.with_suffix(".json.journal.json").exists()
@@ -104,3 +105,74 @@ def test_cancelled_execution_restores_initial_install_and_reports_progress(tmp_p
     assert not state.environment.manifest.exists()
     assert any("Checking Python" in message for message in progress)
     assert any("Restoring" in message for message in progress)
+
+
+def test_fingerprint_covers_provisioning_source_inputs(tmp_path: Path) -> None:
+    root = source_root(tmp_path)
+    before = _fingerprint(root)
+    provider = root / "provisioning" / "provider.py"
+    provider.parent.mkdir()
+    provider.write_text("first", encoding="utf-8")
+    after_addition = _fingerprint(root)
+    provider.write_text("second", encoding="utf-8")
+
+    assert before != after_addition
+    assert after_addition != _fingerprint(root)
+
+
+def test_failed_java_provider_restores_shared_build_directory(tmp_path: Path) -> None:
+    root = source_root(tmp_path)
+    build = root / "java-agent" / "build"
+    build.mkdir(parents=True)
+    artifact = build / "automation-harness-agent.jar"
+    artifact.write_bytes(b"original-agent")
+    config = tmp_path / "swing.toml"
+    config.write_text("""
+schema_version = 1
+[selection]
+profile = "custom"
+include = ["swing"]
+[environment]
+python = "python3.12"
+venv = "managed/venv"
+manifest = "managed/manifest.json"
+""", encoding="utf-8")
+
+    def runner(command: list[str], _: Path) -> None:
+        if command[0] == "bash":
+            raise RuntimeError("simulated Java build failure")
+
+    with pytest.raises(RuntimeError, match="simulated Java build failure"):
+        execute(load(config), root=root, runner=runner)
+
+    assert artifact.read_bytes() == b"original-agent"
+
+
+def test_unchanged_qualified_java_agent_is_reused_on_update(tmp_path: Path) -> None:
+    root = source_root(tmp_path)
+    config = tmp_path / "swing.toml"
+    config.write_text("""
+schema_version = 1
+[selection]
+profile = "custom"
+include = ["swing"]
+[environment]
+python = "python3.12"
+venv = "managed/venv"
+manifest = "managed/manifest.json"
+""", encoding="utf-8")
+    state = load(config)
+    artifact = root / "java-agent" / "build" / "automation-harness-agent.jar"
+
+    def initial_runner(command: list[str], _: Path) -> None:
+        if command[0] == "bash":
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_bytes(b"agent")
+
+    execute(state, root=root, runner=initial_runner)
+    commands: list[list[str]] = []
+    result = execute(state, root=root, update=True,
+                     runner=lambda command, _: commands.append(command))
+
+    assert "swing" in result["reused_capabilities"]
+    assert not any(command[0] == "bash" for command in commands)
