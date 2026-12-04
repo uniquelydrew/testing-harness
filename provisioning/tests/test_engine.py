@@ -89,3 +89,18 @@ def test_update_rejects_changed_capabilities(tmp_path: Path) -> None:
 
     with pytest.raises(ProvisioningError, match="capability selection changes"):
         execute(changed, root=root, update=True, runner=lambda *_: None)
+
+
+def test_cancelled_execution_restores_initial_install_and_reports_progress(tmp_path: Path) -> None:
+    state = desired(tmp_path)
+    root = source_root(tmp_path)
+    progress: list[str] = []
+
+    with pytest.raises(ProvisioningError, match="cancelled"):
+        execute(state, root=root, runner=lambda *_: None, progress=progress.append,
+                cancelled=lambda: True)
+
+    assert not state.environment.venv.exists()
+    assert not state.environment.manifest.exists()
+    assert any("Checking Python" in message for message in progress)
+    assert any("Restoring" in message for message in progress)

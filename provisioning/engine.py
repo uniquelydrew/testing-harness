@@ -118,8 +118,18 @@ def execute(
     update: bool = False,
     runner: Runner = run,
     fault: Callable[[str], None] | None = None,
+    progress: Callable[[str], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     """Apply a desired state, restoring managed files if application fails."""
+    def report(message: str) -> None:
+        if progress:
+            progress(message)
+
+    def check_cancelled() -> None:
+        if cancelled and cancelled():
+            raise ProvisioningError("setup was cancelled")
+
     root = root.resolve()
     _validate_targets(state, root)
     journal, lock, manifest = _state_paths(state)
@@ -128,6 +138,7 @@ def execute(
     resolved = resolve_capabilities(state)
     try:
         with AdvisoryLock(lock):
+            report("Checking Python 3.12 interpreter")
             _verify_interpreter(state.environment.python, root, runner)
             if update:
                 _load_managed_manifest(manifest, state, root)
@@ -139,6 +150,8 @@ def execute(
             try:
                 outcomes: dict[str, str] = {}
                 for capability in resolved:
+                    check_cancelled()
+                    report(f"Provisioning capability: {capability}")
                     apply(capability, python=state.environment.python, venv=state.environment.venv,
                           root=root, system_site_packages=state.environment.system_site_packages,
                           runner=runner)
@@ -148,6 +161,8 @@ def execute(
                 # (for example desktop selftest needs vision's framebuffer
                 # support). Do not report partial installation as qualification.
                 for capability in resolved:
+                    check_cancelled()
+                    report(f"Qualifying capability: {capability}")
                     outcomes[capability] = qualify(capability, venv=state.environment.venv,
                                                    root=root, runner=runner)
                 result = plan(state)
@@ -157,10 +172,14 @@ def execute(
                     "source_root": str(root),
                     "source_fingerprint": _fingerprint(root),
                 })
+                check_cancelled()
+                report("Writing managed manifest")
                 atomic_json(manifest, result)
                 transaction.commit()
+                report("Setup completed successfully")
                 return result
-            except Exception:
+            except BaseException:
+                report("Restoring managed files after incomplete setup")
                 transaction.restore()
                 raise
     except (TransactionError, ProviderError) as exc:

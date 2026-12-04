@@ -35,13 +35,12 @@ def main(argv: list[str] | None = None) -> int:
         parser().error("--cli and --gui cannot be combined")
     if args.gui or (not args.config and not (args.update and args.manifest) and not args.cli):
         try:
-            from .gui import select
-            args.config = select()
-            if args.config is None:
-                return 0
+            from .gui import run as run_gui
+            return run_gui(source_root=Path(__file__).resolve().parents[1])
         except Exception as exc:
             if args.gui:
-                raise ProvisioningError(f"Tkinter setup UI is unavailable: {exc}") from exc
+                print(f"setup: error: Tkinter setup UI is unavailable: {exc}", file=sys.stderr)
+                return 2
             print(f"setup: Tkinter UI unavailable ({exc}); using terminal setup", file=sys.stderr)
             args.cli = True
     try:
