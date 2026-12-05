@@ -3,24 +3,18 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, TYPE_CHECKING
 
-from automation_harness.core.component_handle import ComponentHandle
 from automation_harness.core.component_repository import ComponentRepository
 from automation_harness.core.execution_context import ExecutionContextStack, bind_component_lineage
-from automation_harness.core.javafx_menu_execution import install_javafx_menu_execution
-from automation_harness.core.resolution_retry import install_component_handle_retry
-from automation_harness.core.services import AutomationServices
+from automation_harness.core.services import AutomationServices, ServiceKey, ServiceRegistry
 from automation_harness.core.step_registry import StepInvocationResult, StepRegistry, load_step_libraries
 from automation_harness.core.variables import VariableRef, VariableStore
-from automation_harness.core.window_orchestration import WindowOrchestrator
-from automation_harness.models.gui import ActionType
 from automation_harness.reference.protocol import ReferenceClient
 from automation_harness.utils.evidence import EvidenceRecorder
 
-
-install_component_handle_retry(ComponentHandle)
-install_javafx_menu_execution()
+if TYPE_CHECKING:
+    from automation_harness.core.component_handle import ComponentHandle
 
 
 @dataclass
@@ -35,14 +29,15 @@ class TestContext:
     globals: VariableStore | None = None
     reference: ReferenceClient | None = None
     services: AutomationServices | None = None
+    service_registry: ServiceRegistry | None = None
     execution: ExecutionContextStack = field(default_factory=ExecutionContextStack)
-    window_orchestrator: WindowOrchestrator | None = None
+    window_orchestrator: Any | None = None
 
     def __post_init__(self) -> None:
-        if self.backend == "live-desktop" and self.window_orchestrator is None:
-            self.window_orchestrator = WindowOrchestrator()
         if self.globals is None:
             self.globals = VariableStore(self.evidence)
+        if self.service_registry is None:
+            self.service_registry = ServiceRegistry()
         if self.services is None:
             if self.reference is not None:
                 from automation_harness.reference.services import services_for_reference
@@ -110,19 +105,29 @@ class TestContext:
                 globals=global_variables,
                 reference=ReferenceClient(socket_path),
             )
-        if backend in {"gtk-demo", "live-desktop"}:
-            return cls(
-                backend=backend,
-                run_dir=run_dir,
-                evidence=evidence,
-                components=components,
-                capabilities=capabilities,
-                steps=steps,
-                globals=global_variables,
-            )
-        raise RuntimeError(f"unsupported or unsafe backend in test context: {backend!r}")
+        # Environment construction is a legacy adapter.  It is intentionally
+        # generic so third-party providers do not need a core edit merely to
+        # create a context for subprocess-based execution.
+        return cls(
+            backend=backend,
+            run_dir=run_dir,
+            evidence=evidence,
+            components=components,
+            capabilities=capabilities,
+            steps=steps,
+            globals=global_variables,
+        )
 
     def component(self, component_id: str) -> ComponentHandle:
+        # Historical component behavior is installed only when component work is
+        # actually requested, not when the generic runtime is imported.
+        from automation_harness.core.component_handle import ComponentHandle
+        from automation_harness.core.locator_matching import install as install_locator_matching
+        from automation_harness.core.javafx_menu_execution import install_javafx_menu_execution
+        from automation_harness.core.resolution_retry import install_component_handle_retry
+        install_locator_matching()
+        install_component_handle_retry(ComponentHandle)
+        install_javafx_menu_execution()
         definition = self.components.get(component_id)
         scoped = bind_component_lineage(
             definition,
@@ -142,8 +147,11 @@ class TestContext:
         contracts handle any necessary window activation. Actions are still
         rechecked immediately before dispatch by ComponentHandle.execute().
         """
-        if self.backend != "live-desktop":
+        # Compatibility-only legacy helper.  New runtime code calls the
+        # backend hook instead, so importing TestContext remains headless.
+        if getattr(self, "backend", None) != "live-desktop":
             return None
+        from automation_harness.models.gui import ActionType
         actions = {
             "gui.button.click": ActionType.CLICK,
             "gui.text.set": ActionType.SET_TEXT,
@@ -203,6 +211,14 @@ class TestContext:
         if self.reference is None:
             raise RuntimeError("operation requires the synthetic reference backend")
         return self.reference
+
+    def register_service(self, key: ServiceKey[Any], service: Any) -> None:
+        assert self.service_registry is not None
+        self.service_registry.register(key, service)
+
+    def require_service(self, key: ServiceKey[Any]) -> Any:
+        assert self.service_registry is not None
+        return self.service_registry.require(key)
 
 
 def _write_step_catalog(run_dir: Path, registry: StepRegistry) -> None:

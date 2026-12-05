@@ -1,0 +1,31 @@
+# Runtime architectural isolation
+
+## Baseline and migration
+
+The original declarative runner selected the reference client by backend name,
+created the process-global built-in step registry, and unconditionally imported
+desktop pre-step screenshot collection. `TestContext` also installed JavaFX and
+component retry integrations during import. These made a headless domain depend
+on desktop implementation modules.
+
+The runtime now composes a registry per `execute_plan` call (or accepts an
+explicit one), invokes backend hooks for context configuration, preconditions,
+and observational evidence, and has typed execution-scoped services. Legacy
+`default_step_registry`, `AutomationServices`, `TestContext.reference`, and
+desktop context accessors remain compatibility adapters.
+
+## Extension contract
+
+An extension supplies an `ExecutionBackend`, one or more `ActionProvider`s, and
+optional `ServiceKey`s. Providers register into the supplied `StepRegistry`;
+duplicate action IDs fail deterministically. Services are single-assignment and
+scoped to a single context. Backend `stop` always runs; a cleanup failure is
+recorded separately and never replaces an earlier execution error.
+
+`automation_harness.examples.synthetic_domain` is the headless acceptance
+fixture. It owns a synthetic resource, exposes it through a typed service,
+registers a measurement action in an isolated catalog, and emits structured
+measurement evidence without importing GTK, AT-SPI, X11, or Java agents.
+
+Live desktop qualification remains environment-dependent and was not performed
+in this headless implementation environment.

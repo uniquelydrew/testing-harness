@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import hashlib
 import os
+import re
 import tempfile
 from typing import Any, Iterable, Mapping
 from uuid import UUID, uuid5, NAMESPACE_URL
@@ -525,7 +526,7 @@ def _validate_locator_conditions(prefix: str, conditions: Mapping[str, Any]) -> 
             if key == "hierarchy":
                 if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
                     raise ComponentRepositoryError(f"{prefix}.hierarchy must be a non-empty list of strings")
-            elif not isinstance(value, str) or not value:
+            elif not _valid_locator_value(value):
                 raise ComponentRepositoryError(f"{prefix}.{key} must be a non-empty string")
             continue
         if key == "parent":
@@ -535,14 +536,34 @@ def _validate_locator_conditions(prefix: str, conditions: Mapping[str, Any]) -> 
             if unknown:
                 raise ComponentRepositoryError(f"{prefix}.parent contains unsupported properties: {', '.join(sorted(unknown))}")
             for parent_key, parent_value in value.items():
-                if not isinstance(parent_value, str) or not parent_value:
+                if not _valid_locator_value(parent_value):
                     raise ComponentRepositoryError(f"{prefix}.parent.{parent_key} must be a non-empty string")
             continue
         if key.startswith("attribute:") and len(key) > len("attribute:"):
-            if not isinstance(value, str):
+            if not _valid_locator_value(value, allow_empty=True):
                 raise ComponentRepositoryError(f"{prefix}.{key} must be a string")
             continue
         raise ComponentRepositoryError(f"{prefix} contains unsupported AT-SPI property {key!r}")
+
+
+def _valid_locator_value(value: Any, *, allow_empty: bool = False) -> bool:
+    """Validate exact strings and the portable explicit regex form.
+
+    This is deliberately kept in repository parsing rather than the desktop
+    driver patch so plans remain structurally valid in headless processes.
+    """
+    if isinstance(value, str):
+        return bool(value) or allow_empty
+    if not isinstance(value, Mapping) or set(value) != {"match", "value"} or value.get("match") != "regex":
+        return False
+    pattern = value.get("value")
+    if not isinstance(pattern, str) or (not pattern and not allow_empty):
+        return False
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise ComponentRepositoryError("regex is invalid: %s" % exc) from exc
+    return True
 
 
 def _component_to_mapping(definition: ComponentDefinition) -> dict[str, Any]:
