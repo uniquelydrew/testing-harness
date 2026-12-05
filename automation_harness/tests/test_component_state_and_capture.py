@@ -114,6 +114,25 @@ def test_captured_component_can_be_persisted_and_revisioned(tmp_path: Path):
     assert definition.strategies[0].options["identification"]["mandatory"]["accessible_id"] == "follow-button"
 
 
+def test_offline_materialization_does_not_assess_an_available_live_driver():
+    class AvailableDriver:
+        available = True
+
+        def assess_identification(self, identification):
+            raise AssertionError("offline materialization must not assess a live target")
+
+    captured = CapturedComponent(
+        name="Follow", role="push button", description=None, accessible_id="follow-button",
+        application="Reference", hierarchy=("Reference", "Follow"), actions=("click",), bounds=None,
+        state=ComponentState(present=True),
+    )
+    definition = ObjectCaptureService(driver=AvailableDriver()).definition_from_capture(
+        "tracking.follow", captured, validate_live=False,
+    )
+
+    assert definition.component_id == "tracking.follow"
+
+
 def test_capture_builds_rich_multi_property_identity():
     captured = CapturedComponent(
         name="Follow",

@@ -263,7 +263,7 @@ class ObjectCaptureService:
             if criteria is not None:
                 identity = AtspiIdentification(mandatory=dict(criteria))
             else:
-                identity = self._best_identification(captured)
+                identity = self._best_identification(captured, assess_live=validate_live)
         elif isinstance(identification, AtspiIdentification):
             identity = identification
         else:
@@ -499,7 +499,7 @@ class ObjectCaptureService:
             pixel_tolerance=pixel_tolerance, max_difference_ratio=max_difference_ratio, image=image,
         )
 
-    def _best_identification(self, captured: CapturedComponent) -> AtspiIdentification:
+    def _best_identification(self, captured: CapturedComponent, *, assess_live: bool = True) -> AtspiIdentification:
         strategy = captured.candidate_strategy()
         authored = strategy.options.get("identification") if strategy.type == "atspi" else None
         if isinstance(authored, Mapping):
@@ -513,6 +513,8 @@ class ObjectCaptureService:
             )
         else:
             identification = captured.candidate_identification()
+        if not assess_live:
+            return identification
         stages = self.driver.assess_identification(identification) if self.driver.available else ()
         assessments = tuple(stages)
         if not assessments:
