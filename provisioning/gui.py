@@ -72,9 +72,7 @@ def run(*, source_root: Path) -> int:
     def begin() -> None:
         path = Path(target.get() or config_default)
         try:
-            write(path, profile=profile.get(),
-                  include=tuple(name for name, value in choices.items() if value.get()),
-                  venv=venv.get() or str(venv_default), manifest=str(manifest_default))
+            write_selection(path)
             state = load(path)
         except Exception as exc:
             messagebox.showerror("Invalid setup configuration", str(exc), parent=root)
@@ -138,7 +136,24 @@ def run(*, source_root: Path) -> int:
         threading.Thread(target=worker, name="automation-harness-setup", daemon=True).start()
         root.after(100, poll)
 
+    def write_selection(path: Path) -> None:
+        write(path, profile=profile.get(),
+              include=tuple(name for name, value in choices.items() if value.get()),
+              venv=venv.get() or str(venv_default), manifest=str(manifest_default))
+
+    def export_selection() -> None:
+        path = Path(target.get() or config_default)
+        try:
+            write_selection(path)
+            state = load(path)
+        except Exception as exc:
+            messagebox.showerror("Invalid setup configuration", str(exc), parent=root)
+            return
+        messagebox.showinfo("Configuration exported",
+                            f"Saved {path}\n\n{render_plan(state)}", parent=root)
+
     tk.Button(controls, text="Review and install", command=begin).pack(side="left", padx=4)
+    tk.Button(controls, text="Export TOML", command=export_selection).pack(side="left", padx=4)
     tk.Button(controls, text="Cancel", command=root.destroy).pack(side="left", padx=4)
     root.mainloop()
     return exit_code[0]

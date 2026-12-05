@@ -79,6 +79,10 @@ cancellation. Cancellation is honored between provider commands and restores
 managed filesystem targets; it cannot safely interrupt an in-progress package
 manager or compiler command.
 
+Use the GUI's **Export TOML** action to save the selected profile and optional
+capabilities without provisioning. That same TOML can then be passed to
+`./setup.sh --config PATH` in unattended CI.
+
 Terminal `SIGINT` and `SIGTERM` are handled through the same restoration path
 after a transaction begins. Abrupt process termination or power loss may still
 leave a journal; use `--rollback --config PATH` after inspecting its location
