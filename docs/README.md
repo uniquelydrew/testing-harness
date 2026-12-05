@@ -12,6 +12,8 @@ reference. A bundled documentation copy is maintained at
 | [`script-backed-steps.md`](script-backed-steps.md) | Script-step manifest contract, JSON process protocol, registration, and execution semantics |
 | [`javafx-identity-contract.md`](javafx-identity-contract.md) | JavaFX identity, lineage, matching, and bridge requirements |
 | [`rhel8-deployment.md`](rhel8-deployment.md) | RHEL 8/Python 3.12 bootstrap, optional pytest setup, and qualification |
+| [`capability-provisioning.md`](capability-provisioning.md) | Additive capability-driven setup, desired-state TOML, updates, recovery, and GUI/CLI use |
+| [`capability-provisioning-verification.md`](capability-provisioning-verification.md) | Executed provisioning evidence and remaining environment-specific qualification gaps |
 | [`authoring-safety.md`](authoring-safety.md) | Repository optimistic save protection, safe recapture, and known compatibility boundaries |
 | [`pytest-integration.md`](pytest-integration.md) | Experimental `.ahplan` pytest adapter: installation, CLI options, plan discovery, resource loading, JUnit reporting, limits |
 | [`../javafx_agent/README.md`](../javafx_agent/README.md) | Loopback JavaFX capture/action bridge |

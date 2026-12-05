@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from provisioning.providers import apply
+from provisioning.providers import apply, qualify
 
 
 def test_native_provider_runs_adapter_through_bash(tmp_path: Path) -> None:
@@ -34,3 +34,20 @@ def test_java_providers_run_build_scripts_through_bash(tmp_path: Path) -> None:
         ["bash", str(tmp_path / "java-agent" / "build.sh")],
         ["bash", str(tmp_path / "javafx_agent" / "build.sh")],
     ]
+
+
+def test_qualification_records_display_limitations(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("DISPLAY", raising=False)
+    commands: list[list[str]] = []
+
+    gtk = qualify("gtk", venv=tmp_path / "venv", root=tmp_path,
+                  runner=lambda command, _: commands.append(command))
+    desktop = qualify("desktop", venv=tmp_path / "venv", root=tmp_path,
+                      runner=lambda command, _: commands.append(command))
+
+    assert "not attempted" in gtk
+    assert "virtual display" in desktop
+    assert commands == [[
+        str(tmp_path / "venv" / "bin" / "automation-run"), "selftest", "--require-atspi",
+        "--reference-display", "virtual",
+    ]]

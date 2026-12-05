@@ -63,6 +63,11 @@ selected Swing/JavaFX artifacts. It also records the actual installed Python
 distribution versions observed from the managed venv. It records observed results; it is not a
 reproducible dependency lock.
 
+Qualification entries distinguish runtime import checks from display-backed
+checks. In particular, GTK reports when its authoring smoke test was skipped
+for lack of a display, and desktop reports whether its reference path ran using
+a supplied display or the virtual-display contract.
+
 ## Interactive selection
 
 Run `./setup.sh --cli` (or `./setup.sh` when no config is supplied) to select

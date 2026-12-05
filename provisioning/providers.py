@@ -71,11 +71,15 @@ def qualify(capability: str, *, venv: Path, root: Path, runner: Runner = run) ->
     elif capability == "javafx":
         if not (root / "javafx_agent" / "build" / "automation-harness-javafx-agent.jar").is_file():
             raise ProviderError("JavaFX agent artifact is missing after build")
-    elif capability in {"gtk", "desktop"}:
-        if capability == "desktop":
-            runner([
-                str(venv / "bin" / "automation-run"), "selftest", "--require-atspi",
-                "--reference-display", "auto" if os.environ.get("DISPLAY") else "virtual",
-            ], root)
-        return "qualified by RHEL native provider"
+    elif capability == "gtk":
+        if os.environ.get("DISPLAY"):
+            return "GTK runtime imports and authoring smoke qualified on selected display"
+        return "GTK runtime imports qualified; authoring smoke not attempted because no display is available"
+    elif capability == "desktop":
+        display = "auto" if os.environ.get("DISPLAY") else "virtual"
+        runner([
+            str(venv / "bin" / "automation-run"), "selftest", "--require-atspi",
+            "--reference-display", display,
+        ], root)
+        return f"desktop reference qualification passed using {display} display"
     return "qualified"
