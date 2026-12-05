@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from contextlib import contextmanager
 from pathlib import Path
 import json
 import platform
+import signal
 import sys
 import hashlib
 import subprocess
+import threading
 from datetime import UTC, datetime
 from typing import Callable
 
@@ -43,6 +46,26 @@ def render_plan(state: DesiredState) -> str:
 
 class ProvisioningError(RuntimeError):
     pass
+
+
+@contextmanager
+def _handled_interrupts():
+    """Route terminal interrupts through transaction restoration when possible."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    def interrupted(signum: int, _frame: object) -> None:
+        raise ProvisioningError(f"setup interrupted by {signal.Signals(signum).name}")
+
+    for signum in previous:
+        signal.signal(signum, interrupted)
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def state_from_manifest(path: Path) -> DesiredState:
@@ -223,7 +246,7 @@ def execute(
     resolved = resolve_capabilities(state)
     source_fingerprint = _fingerprint(root)
     try:
-        with AdvisoryLock(lock):
+        with AdvisoryLock(lock), _handled_interrupts():
             report("Checking Python 3.12 interpreter")
             _verify_interpreter(state.environment.python, root, runner)
             prior: dict[str, object] | None = None

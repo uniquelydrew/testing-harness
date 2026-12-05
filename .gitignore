@@ -19,6 +19,8 @@ recording-debug/
 .automation-harness-*-venv/
 .automation-harness-*-manifest.json
 .automation-harness-*.journal.json
+*.journal.json
+*.lock
 
 # Unapproved visual-baseline review artifacts
 visual/.staging/

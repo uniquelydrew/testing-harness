@@ -79,5 +79,10 @@ cancellation. Cancellation is honored between provider commands and restores
 managed filesystem targets; it cannot safely interrupt an in-progress package
 manager or compiler command.
 
+Terminal `SIGINT` and `SIGTERM` are handled through the same restoration path
+after a transaction begins. Abrupt process termination or power loss may still
+leave a journal; use `--rollback --config PATH` after inspecting its location
+next to the configured manifest.
+
 Real RHEL 8.9/Python 3.12 host-package and live-desktop qualification remains
 pending; a plan or import check is not reported as live qualification.

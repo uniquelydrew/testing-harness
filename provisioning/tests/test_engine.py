@@ -1,9 +1,10 @@
 from pathlib import Path
+import signal
 
 import pytest
 
 from provisioning.config import load
-from provisioning.engine import ProvisioningError, _fingerprint, execute
+from provisioning.engine import ProvisioningError, _fingerprint, _handled_interrupts, execute
 
 
 def desired(tmp_path: Path, profile: str = "core"):
@@ -176,3 +177,21 @@ manifest = "managed/manifest.json"
 
     assert "swing" in result["reused_capabilities"]
     assert not any(command[0] == "bash" for command in commands)
+
+
+def test_handled_signal_becomes_recoverable_provisioning_error() -> None:
+    with pytest.raises(ProvisioningError, match="SIGINT"):
+        with _handled_interrupts():
+            signal.raise_signal(signal.SIGINT)
+
+
+def test_signal_during_transaction_restores_initial_targets(tmp_path: Path) -> None:
+    state = desired(tmp_path)
+    root = source_root(tmp_path)
+
+    with pytest.raises(ProvisioningError, match="SIGINT"):
+        execute(state, root=root, runner=lambda *_: None,
+                fault=lambda _: signal.raise_signal(signal.SIGINT))
+
+    assert not state.environment.venv.exists()
+    assert not state.environment.manifest.exists()
