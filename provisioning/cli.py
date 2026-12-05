@@ -10,6 +10,10 @@ from .config import ConfigurationError, PROFILES, load, write
 from .engine import ProvisioningError, execute, render_plan, rollback, state_from_manifest
 
 
+def _default_manifest() -> Path:
+    return Path.home() / ".local" / "share" / "automation-harness" / "manifest.json"
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Automation Harness capability provisioning")
     mode = result.add_mutually_exclusive_group()
@@ -28,13 +32,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.manifest and not args.update:
         parser().error("--manifest is only valid with --update")
     if args.update and not args.config and not args.manifest:
-        parser().error("--update requires --config or --manifest")
-    if args.dry_run and not args.config:
-        parser().error("--dry-run requires --config")
+        args.manifest = _default_manifest()
+    if args.dry_run and not args.config and not (args.update and args.manifest):
+        parser().error("--dry-run requires --config, or --update with a manifest")
     if args.rollback and not args.config:
         parser().error("--rollback requires --config")
-    if (args.cli or args.gui) and args.config:
-        parser().error("--cli/--gui and --config cannot be combined")
+    if (args.cli or args.gui) and (args.config or args.manifest or args.update or args.rollback or args.dry_run):
+        parser().error("--cli/--gui cannot be combined with unattended or recovery options")
     if args.cli and args.gui:
         parser().error("--cli and --gui cannot be combined")
     if args.gui or (not args.config and not (args.update and args.manifest) and not args.cli):

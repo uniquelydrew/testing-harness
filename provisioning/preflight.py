@@ -63,7 +63,7 @@ def check(*, targets: tuple[Path, ...], root: Path, resolved: tuple[str, ...],
     if {"swing", "javafx"} & set(resolved):
         tools["javac"] = bool(which("javac"))
         tools["jar"] = bool(which("jar"))
-    if {"gtk", "desktop"} & set(resolved):
+    if {"gtk", "desktop", "vision"} & set(resolved):
         tools["dnf"] = bool(which("dnf"))
     if platform.system() == "Linux":
         missing = sorted(name for name, available in tools.items() if not available)

@@ -45,6 +45,8 @@ def apply(
         runner([str(venv_python), "-m", "pip", "--disable-pip-version-check", "--no-input", "install", "-e", ".[pytest]"], root)
     elif capability == "vision":
         runner([str(venv_python), "-m", "pip", "--disable-pip-version-check", "--no-input", "install", "-e", ".[vision]"], root)
+        runner(["bash", str(root / "provisioning" / "rhel-native.sh"), capability,
+                str(venv), str(python)], root)
     elif capability in {"gtk", "desktop"}:
         # The adapter is intentionally sourceable for its bootstrap helper
         # contract and is not required to carry an executable filesystem bit.
@@ -60,17 +62,22 @@ def apply(
 def qualify(capability: str, *, venv: Path, root: Path, runner: Runner = run) -> str:
     python = venv / "bin" / "python"
     if capability == "core":
+        runner([str(python), "-c", "import importlib.metadata as m; m.version('automation-harness')"], root)
         runner([str(venv / "bin" / "automation-run"), "--help"], root)
+        return "managed package metadata and automation-run entry point qualified"
     elif capability == "pytest":
         runner([str(python), "-c", "import pytest"], root)
     elif capability == "vision":
-        runner([str(python), "-c", "from PIL import ImageGrab"], root)
+        runner([str(python), "-c", "from PIL import ImageGrab; image = ImageGrab.grab(); assert image.width > 0 and image.height > 0"], root)
+        return "Pillow framebuffer capture qualified"
     elif capability == "swing":
         if not (root / "java-agent" / "build" / "automation-harness-agent.jar").is_file():
             raise ProviderError("Swing agent artifact is missing after build")
+        return "Swing agent artifact present; target-JVM runtime compatibility not attempted"
     elif capability == "javafx":
         if not (root / "javafx_agent" / "build" / "automation-harness-javafx-agent.jar").is_file():
             raise ProviderError("JavaFX agent artifact is missing after build")
+        return "JavaFX agent artifact present; target-JVM runtime compatibility not attempted"
     elif capability == "gtk":
         if os.environ.get("DISPLAY"):
             return "GTK runtime imports and authoring smoke qualified on selected display"

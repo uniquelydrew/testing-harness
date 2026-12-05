@@ -5,6 +5,7 @@ import pytest
 
 from provisioning.config import load
 from provisioning.engine import ProvisioningError, _fingerprint, _handled_interrupts, execute
+from provisioning.transaction import ManagedTransaction
 
 
 def desired(tmp_path: Path, profile: str = "core"):
@@ -65,6 +66,20 @@ def test_execution_restores_existing_files_after_provider_failure(tmp_path: Path
 
     assert prior.read_text(encoding="utf-8") == "keep"
     assert state.environment.manifest.read_text(encoding="utf-8") == prior_manifest
+
+
+def test_committed_cleanup_failure_does_not_restore_successful_setup(tmp_path: Path, monkeypatch) -> None:
+    state = desired(tmp_path)
+    root = source_root(tmp_path)
+
+    monkeypatch.setattr(ManagedTransaction, "_cleanup_backups",
+                        lambda _: (_ for _ in ()).throw(OSError("cleanup failed")))
+    with pytest.raises(OSError, match="cleanup failed"):
+        execute(state, root=root, runner=lambda *_: None)
+
+    journal = state.environment.manifest.with_suffix(".json.journal.json")
+    assert state.environment.manifest.exists()
+    assert '"phase": "committed"' in journal.read_text(encoding="utf-8")
 
 
 def test_refuses_managed_paths_within_source_tree(tmp_path: Path) -> None:

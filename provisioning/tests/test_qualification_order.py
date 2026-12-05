@@ -23,6 +23,7 @@ manifest = "managed/manifest.json"
     calls: list[str] = []
     monkeypatch.setattr("provisioning.engine.apply", lambda capability, **_: calls.append(f"apply:{capability}"))
     monkeypatch.setattr("provisioning.engine.qualify", lambda capability, **_: calls.append(f"qualify:{capability}") or "ok")
+    monkeypatch.setattr("provisioning.engine.preflight", lambda **_: {})
 
     execute(load(config), root=root, runner=lambda *_: None)
 

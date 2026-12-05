@@ -31,26 +31,51 @@ def atomic_json(path: Path, value: dict[str, Any]) -> None:
 
 
 class AdvisoryLock:
-    """A cooperative, non-blocking lock held for the setup invocation."""
+    """A cooperative, non-blocking OS advisory lock.
+
+    The lock file can survive abrupt termination; the operating system releases
+    the held lock with the owning process, so a stale pathname never blocks
+    recovery.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._handle: int | None = None
+        self._stream: Any | None = None
 
     def __enter__(self) -> "AdvisoryLock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            self._handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError as exc:
+            self._stream = self.path.open("a+", encoding="ascii")
+            self._stream.seek(0)
+            self._stream.write(f"{os.getpid()}\n")
+            self._stream.flush()
+            if os.name == "nt":
+                import msvcrt
+                self._stream.seek(0)
+                msvcrt.locking(self._stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if self._stream is not None:
+                self._stream.close()
+                self._stream = None
             raise TransactionError(f"another setup invocation holds lock: {self.path}") from exc
-        os.write(self._handle, str(os.getpid()).encode("ascii"))
         return self
 
     def __exit__(self, *_: object) -> None:
-        if self._handle is not None:
-            os.close(self._handle)
-            self._handle = None
-        self.path.unlink(missing_ok=True)
+        if self._stream is not None:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self._stream.seek(0)
+                    msvcrt.locking(self._stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self._stream.fileno(), fcntl.LOCK_UN)
+            finally:
+                self._stream.close()
+                self._stream = None
 
 
 @dataclass
@@ -59,6 +84,7 @@ class ManagedTransaction:
     targets: tuple[Path, ...]
     backups: dict[Path, Path]
     created: set[Path]
+    committed: bool = False
 
     @classmethod
     def begin(cls, journal: Path, targets: tuple[Path, ...]) -> "ManagedTransaction":
@@ -104,6 +130,7 @@ class ManagedTransaction:
 
     def commit(self) -> None:
         self._write("committed")
+        self.committed = True
         self._cleanup_backups()
         self.journal.unlink(missing_ok=True)
 
@@ -111,7 +138,7 @@ class ManagedTransaction:
         self._write("restoring")
         for target in self.created:
             if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target, ignore_errors=True)
+                shutil.rmtree(target)
             else:
                 target.unlink(missing_ok=True)
         for target, backup in self.backups.items():
@@ -146,6 +173,8 @@ def recover(journal: Path, *, expected_targets: tuple[Path, ...] | None = None) 
         raise TransactionError(f"recovery journal contains non-absolute paths: {journal}")
     if expected_targets is not None and not set(targets).issubset(set(expected_targets)):
         raise TransactionError("recovery journal targets do not match requested managed paths")
+    if not set(backups).issubset(set(targets)) or not created.issubset(set(targets)):
+        raise TransactionError("recovery journal contains unmanaged backup or created targets")
     for backup in backups.values():
         if backup.parent != journal.parent or not backup.name.startswith(f".{journal.stem}.backup-"):
             raise TransactionError(f"invalid recovery backup path: {backup}")

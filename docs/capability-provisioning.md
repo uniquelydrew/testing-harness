@@ -47,14 +47,20 @@ The optional providers install their own dependencies or build their existing
 in-tree agent artifact; Java build processes are protected from inherited Java
 agent options.
 
-`--update` requires the prior manifest to be owned by the current checkout and
-to agree on the environment, system-site-packages policy, and resolved
+`--update` uses the interactive default manifest when no selector is supplied;
+use `--update --manifest PATH` to select another managed installation, or
+`--update --config PATH` to validate the matching desired state. Both manifest
+forms support `--dry-run` without mutation. Update requires the prior manifest
+to be owned by the current checkout and to agree on the environment, system-site-packages policy, and resolved
 capabilities. Capability changes are deliberately rejected during update until
 incremental expansion has its own reconciliation path. Failures restore the
 managed virtual environment, manifest snapshot, and any selected shared Java
 agent build directories. `--rollback --config PATH`
 recovers a pending journal stored alongside the manifest; a pending journal
-blocks ordinary mutations.
+blocks ordinary mutations. Advisory locks cover the checkout, managed venv,
+manifest, and selected shared Java build directories; an orphaned lock file
+does not block recovery after its owning process exits. A committed journal is
+cleanup-only and is never restored.
 
 Each successful manifest records the resolved capability set, observed platform
 and interpreter, individual qualification outcomes, a fingerprint of the
@@ -64,9 +70,12 @@ distribution versions observed from the managed venv. It records observed result
 reproducible dependency lock.
 
 Qualification entries distinguish runtime import checks from display-backed
-checks. In particular, GTK reports when its authoring smoke test was skipped
-for lack of a display, and desktop reports whether its reference path ran using
-a supplied display or the virtual-display contract.
+checks. Core verifies installed package metadata plus its entry point. Vision
+uses the native provider's real Pillow framebuffer capture path. Java entries
+record artifact presence, not unperformed target-JVM runtime compatibility.
+GTK reports when its authoring smoke test was skipped for lack of a display,
+and desktop reports whether its reference path ran using a supplied display or
+the virtual-display contract.
 
 ## Interactive selection
 

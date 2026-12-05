@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import json
 import platform
@@ -11,6 +11,7 @@ import signal
 import sys
 import hashlib
 import subprocess
+import tempfile
 import threading
 from datetime import UTC, datetime
 from typing import Callable
@@ -89,6 +90,24 @@ def _state_paths(state: DesiredState) -> tuple[Path, Path, Path]:
     manifest = state.environment.manifest
     return (manifest.with_suffix(manifest.suffix + ".journal.json"),
             manifest.with_suffix(manifest.suffix + ".lock"), manifest)
+
+
+def _resource_lock_path(path: Path) -> Path:
+    """Map a managed resource to a stable lock outside that resource."""
+    identity = str(path.resolve()).encode("utf-8")
+    return Path(tempfile.gettempdir()) / "automation-harness-locks" / (
+        hashlib.sha256(identity).hexdigest() + ".lock"
+    )
+
+
+@contextmanager
+def _resource_locks(paths: tuple[Path, ...]):
+    """Lock every shared mutable resource in deterministic order."""
+    lock_paths = sorted({_resource_lock_path(path) for path in paths}, key=str)
+    with ExitStack() as stack:
+        for lock_path in lock_paths:
+            stack.enter_context(AdvisoryLock(lock_path))
+        yield
 
 
 def _shared_build_targets(root: Path, resolved: tuple[str, ...]) -> tuple[Path, ...]:
@@ -240,13 +259,15 @@ def execute(
 
     root = root.resolve()
     _validate_targets(state, root)
-    journal, lock, manifest = _state_paths(state)
+    journal, _, manifest = _state_paths(state)
     if journal.exists():
         raise ProvisioningError(f"pending transaction exists; use --rollback: {journal}")
     resolved = resolve_capabilities(state)
     source_fingerprint = _fingerprint(root)
     try:
-        with AdvisoryLock(lock), _handled_interrupts():
+        lock_targets = (root, state.environment.venv, manifest,
+                        *_shared_build_targets(root, resolved))
+        with _resource_locks(lock_targets), _handled_interrupts():
             report("Checking Python 3.12 interpreter")
             _verify_interpreter(state.environment.python, root, runner)
             prior: dict[str, object] | None = None
@@ -307,8 +328,14 @@ def execute(
                 report("Setup completed successfully")
                 return result
             except BaseException:
-                report("Restoring managed files after incomplete setup")
-                transaction.restore()
+                if transaction.committed:
+                    # A cleanup failure occurs after a durable commit.  Do not
+                    # undo successful provisioning; retain the journal for
+                    # idempotent cleanup by --rollback.
+                    report("Setup committed; retained journal for backup cleanup")
+                else:
+                    report("Restoring managed files after incomplete setup")
+                    transaction.restore()
                 raise
     except (TransactionError, ProviderError, PreflightError) as exc:
         raise ProvisioningError(str(exc)) from exc
@@ -317,9 +344,9 @@ def execute(
 def rollback(state: DesiredState, *, root: Path) -> None:
     root = root.resolve()
     _validate_targets(state, root)
-    journal, lock, _ = _state_paths(state)
+    journal, _, manifest = _state_paths(state)
     shared_build_targets = _shared_build_targets(root, resolve_capabilities(state))
-    with AdvisoryLock(lock):
+    with _resource_locks((root, state.environment.venv, manifest, *shared_build_targets)):
         if not journal.exists():
             raise ProvisioningError(f"no pending transaction journal exists: {journal}")
         try:

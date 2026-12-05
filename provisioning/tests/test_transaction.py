@@ -30,6 +30,14 @@ def test_advisory_lock_rejects_concurrent_holder(tmp_path: Path) -> None:
                 pass
 
 
+def test_advisory_lock_allows_recovery_after_stale_path(tmp_path: Path) -> None:
+    lock = tmp_path / "setup.lock"
+    lock.write_text("terminated-process\n", encoding="ascii")
+
+    with AdvisoryLock(lock):
+        pass
+
+
 def test_snapshot_interruption_is_recoverable_before_move(tmp_path: Path, monkeypatch) -> None:
     target = tmp_path / "managed"
     target.write_text("before", encoding="utf-8")
@@ -64,6 +72,22 @@ def test_committed_recovery_only_cleans_retained_backups(tmp_path: Path) -> None
     assert target.read_text(encoding="utf-8") == "after"
     assert not backup.exists()
     assert not journal.exists()
+
+
+def test_recovery_rejects_unmanaged_backup_target(tmp_path: Path) -> None:
+    target = tmp_path / "managed"
+    unrelated = tmp_path / "unrelated"
+    journal = tmp_path / "state.journal.json"
+    journal.write_text(json.dumps({
+        "schema_version": 1,
+        "phase": "active",
+        "targets": [str(target)],
+        "backups": {str(unrelated): str(tmp_path / ".state.journal.backup-0")},
+        "created": [],
+    }), encoding="utf-8")
+
+    with pytest.raises(TransactionError, match="unmanaged"):
+        recover(journal, expected_targets=(target,))
 
 
 def test_recovery_rejects_unexpected_targets(tmp_path: Path) -> None:
