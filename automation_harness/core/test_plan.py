@@ -514,6 +514,16 @@ class ManagedExecutionQueue:
         node.error = error
         self.recompute()
 
+    def cancel_remaining(self) -> tuple[str, ...]:
+        """Terminally cancel work that has not started in this execution."""
+        cancelled = []
+        for node in self.state.steps.values():
+            if node.status in {StepStatus.PENDING, StepStatus.BLOCKED, StepStatus.READY}:
+                node.status = StepStatus.CANCELLED
+                node.unresolved_variables = ()
+                cancelled.append(node.node_id)
+        return tuple(cancelled)
+
     def recompute(self) -> None:
         terminal = {StepStatus.PASSED, StepStatus.FAILED, StepStatus.SKIPPED, StepStatus.CANCELLED, StepStatus.RUNNING}
         for call in self.plan.steps:

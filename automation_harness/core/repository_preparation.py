@@ -168,13 +168,18 @@ class RepositoryResolver:
 
 class RepositoryQualifier:
     def qualify(self, plan, *, canonical_repository=None, reusable_steps=None, registry=None,
-                backend_capabilities=None, allowed_step_risks=None, mode=None):
+                backend_capabilities=None, allowed_step_risks=None, mode=None,
+                validate_components=True):
         registry = registry or default_step_registry()
         prepared = RepositoryResolver().resolve(plan, canonical_repository=canonical_repository, mode=mode)
         expanded = expand_reusable_steps(plan, reusable_steps) if reusable_steps else plan
         expanded = translate_legacy_component_references(expanded, prepared.repository)
         issues = validate_plan(expanded, registry)
-        issues.extend(validate_plan_components(expanded, prepared.repository))
+        # Component semantics are a legacy desktop-domain validator, not a
+        # generic plan invariant. Extension composition can opt out and apply
+        # its own semantic checks through action providers.
+        if validate_components:
+            issues.extend(validate_plan_components(expanded, prepared.repository))
         if backend_capabilities is not None and allowed_step_risks is not None:
             issues.extend(validate_plan_execution(expanded, registry, backend_capabilities=backend_capabilities,
                                                  allowed_step_risks=allowed_step_risks))

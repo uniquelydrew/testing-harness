@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 import yaml
 
-from automation_harness.core.step_registry import StepRegistryError, default_step_registry, step
+from automation_harness.core.step_registry import StepRegistry, StepRegistryError, default_step_registry, step
 
 _PROTOCOL_VERSION = 1
 _MISSING = object()
@@ -142,8 +142,24 @@ class ScriptStepDefinition:
         }
 
 
-def register_script_step(path: str | Path):
+def register_script_step(path: str | Path, *, registry: StepRegistry | None = None):
+    """Register a manifest into an explicit catalog, or the legacy default.
+
+    Explicit registries are isolated: loading a project script cannot mutate a
+    long-lived process catalog used by another project.
+    """
     definition = ScriptStepDefinition.load(path)
+    if registry is not None:
+        if registry.contains(definition.step_id):
+            raise StepRegistryError(f"step {definition.step_id!r} is already registered")
+        invoke = _script_callable(definition)
+        invoke.__signature__ = _signature(definition)  # type: ignore[attr-defined]
+        wrapped = step(
+            definition.step_id, domain=definition.domain, description=definition.description,
+            capabilities=definition.capabilities, risk=definition.risk,
+            outputs={item.name: item.name for item in definition.outputs}, registry=registry,
+        )(invoke)
+        return wrapped.__automation_step__
     existing = _SCRIPT_STEPS.get(definition.step_id)
     if existing is not None:
         if existing == definition:
@@ -171,11 +187,12 @@ def register_script_step(path: str | Path):
     return wrapped.__automation_step__
 
 
-def load_script_steps(paths) -> tuple[ScriptStepDefinition, ...]:
+def load_script_steps(paths, *, registry: StepRegistry | None = None) -> tuple[ScriptStepDefinition, ...]:
     loaded: list[ScriptStepDefinition] = []
     for path in paths:
-        registered = register_script_step(path)
-        definition = _SCRIPT_STEPS[registered.name]
+        registered = register_script_step(path, registry=registry)
+        definition = (ScriptStepDefinition.load(path) if registry is not None
+                      else _SCRIPT_STEPS[registered.name])
         loaded.append(definition)
     return tuple(loaded)
 

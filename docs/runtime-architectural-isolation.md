@@ -16,7 +16,8 @@ desktop context accessors remain compatibility adapters.
 
 ## Extension contract
 
-An extension supplies an `ExecutionBackend`, one or more `ActionProvider`s, and
+An extension supplies an `ExecutionBackend` (optionally through a
+`BackendRegistry`/`BackendProvider`), one or more `ActionProvider`s, and
 optional `ServiceKey`s. Providers register into the supplied `StepRegistry`;
 duplicate action IDs fail deterministically. Services are single-assignment and
 scoped to a single context. Backend `stop` always runs; a cleanup failure is
@@ -27,5 +28,15 @@ fixture. It owns a synthetic resource, exposes it through a typed service,
 registers a measurement action in an isolated catalog, and emits structured
 measurement evidence without importing GTK, AT-SPI, X11, or Java agents.
 
-Live desktop qualification remains environment-dependent and was not performed
-in this headless implementation environment.
+Required `EvidenceArtifact`s are enforced by the common execution path and are
+rendered by the normal HTML report. Cooperative backend cancellation is also
+recorded and transitions unstarted nodes to `cancelled` before cleanup.
+
+## Qualification evidence and remaining limitation
+
+The headless acceptance and regression suite is exercised in the current
+environment. GTK authoring/viewer tests are skipped when PyGObject is absent;
+live desktop/Swing/JOGL/JavaFX qualification requires a display, AT-SPI or Java
+accessibility session, and the target applications, none of which are available
+in this environment. `bootstrap.sh` is unchanged. Those target-environment
+checks remain a release qualification activity, not an asserted success here.

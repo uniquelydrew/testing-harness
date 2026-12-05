@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from automation_harness.backends.base import ExecutionBackend
+from automation_harness.core.extensions import BackendRegistry
 from automation_harness.core.services import ServiceKey
 from automation_harness.core.step_registry import StepRegistry, step
 from automation_harness.models.evidence_artifact import EvidenceArtifact
@@ -30,9 +31,12 @@ class SyntheticBackend(ExecutionBackend):
     """A resource-owning, non-desktop acceptance backend."""
     name = "synthetic-measurement"
 
-    def __init__(self, *, capabilities=frozenset({"synthetic-meter"}), fail_stop=False) -> None:
+    def __init__(self, *, capabilities=frozenset({"synthetic-meter"}), fail_stop=False,
+                 cancellation_reason: str | None = None, fail_start: bool = False) -> None:
         self._capabilities = set(capabilities)
         self.fail_stop = fail_stop
+        self._cancellation_reason = cancellation_reason
+        self.fail_start = fail_start
         self.meter: SyntheticMeter | None = None
 
     @property
@@ -45,6 +49,8 @@ class SyntheticBackend(ExecutionBackend):
 
     def start(self, *, run_dir: Path) -> dict[str, str]:
         self.meter = SyntheticMeter()
+        if self.fail_start:
+            raise RuntimeError("synthetic initialization failure")
         return {"AUTOMATION_HARNESS_BACKEND": self.name}
 
     def health_check(self) -> BackendHealth:
@@ -60,17 +66,33 @@ class SyntheticBackend(ExecutionBackend):
         if self.fail_stop:
             raise RuntimeError("synthetic cleanup failure")
 
+    def cancellation_reason(self) -> str | None:
+        return self._cancellation_reason
+
+
+class SyntheticBackendProvider:
+    """Explicit composition-root registration for the acceptance backend."""
+
+    def register_backends(self, registry: BackendRegistry) -> None:
+        registry.register(SyntheticBackend.name, SyntheticBackend)
+
 
 class SyntheticActionProvider:
     """Registers only into the supplied registry; no global catalog mutation."""
+    def __init__(self, *, evidence_status: str = "available") -> None:
+        self.evidence_status = evidence_status
+
     def register_actions(self, registry: StepRegistry) -> None:
         @step("synthetic.measure", domain="synthetic", capabilities={"synthetic-meter"},
               risk="synthetic_control", outputs={"value": "value"}, registry=registry)
         def measure(ctx, amount: float):
             value = ctx.require_service(SYNTHETIC_METER).measure(float(amount))
-            artifact = EvidenceArtifact("measurement", data={"value": value}, units="synthetic-units",
-                                        authoritative=True, required=True)
-            ctx.evidence.record("evidence_artifact", **artifact.to_dict())
+            artifact = EvidenceArtifact(
+                "measurement", status=self.evidence_status, data={"value": value}, units="synthetic-units",
+                authoritative=True, required=True,
+                diagnostic="synthetic measurement unavailable" if self.evidence_status != "available" else None,
+            )
+            ctx.publish_evidence(artifact)
             return {"value": value}
 
     def validate_plan(self, plan, registry: StepRegistry):

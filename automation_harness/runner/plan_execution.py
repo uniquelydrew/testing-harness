@@ -15,7 +15,7 @@ from automation_harness.core.component_repository import ComponentRepository, Co
 from automation_harness.core.reusable_step_expansion import expand_reusable_steps
 from automation_harness.core.reusable_steps import ReusableStepDefinition
 from automation_harness.core.extensions import ActionProvider, compose_step_registry, provider_validation_issues
-from automation_harness.core.step_registry import StepRegistry, default_step_registry
+from automation_harness.core.step_registry import StepRegistry
 from automation_harness.core.test_context import TestContext
 from automation_harness.core.test_plan import ManagedExecutionQueue, repository_from_plan, validate_plan, validate_plan_components, validate_plan_execution
 from automation_harness.core.variables import VariableRef, VariableStore
@@ -114,6 +114,7 @@ def execute_plan(
                 backend_capabilities=backend.capabilities,
                 allowed_step_risks=backend.allowed_step_risks,
                 mode=execution_mode,
+                validate_components=not action_providers,
             )
             components, issues = prepared.repository, list(prepared.issues)
         else:
@@ -121,6 +122,7 @@ def execute_plan(
                 runtime_plan, canonical_repository=compiled_artifact.component_repository(), registry=registry,
                 backend_capabilities=backend.capabilities, allowed_step_risks=backend.allowed_step_risks,
                 mode="portable",
+                validate_components=not action_providers,
             )
             components, issues = prepared.repository, list(prepared.issues)
         issues.extend(provider_validation_issues(runtime_plan, registry, action_providers))
@@ -180,6 +182,14 @@ def execute_plan(
         _write_execution_state(artifacts.root, queue)
 
         while True:
+            cancellation = backend.cancellation_reason()
+            if cancellation:
+                cancelled = queue.cancel_remaining()
+                result.exit_code = 1
+                result.validation_errors.append("execution cancelled: " + cancellation)
+                recorder.record("plan_execution_cancelled", reason=cancellation, nodes=list(cancelled))
+                _write_execution_state(artifacts.root, queue)
+                break
             ready = queue.ready()
             if not ready:
                 break
@@ -228,6 +238,7 @@ def execute_plan(
                         **resolved_inputs,
                         bind_outputs=call.outputs,
                     )
+                    _require_evidence(context, node_id)
                     await_step_completion(context, call, resolved_inputs)
                     context_effect = call.scope.get("context")
                     if context_effect is not None:
@@ -320,6 +331,18 @@ def _resolve_plan_value(value: Any, variables: VariableStore) -> Any:
     if isinstance(value, dict):
         return {key: _resolve_plan_value(item, variables) for key, item in value.items()}
     return value
+
+
+def _require_evidence(context: TestContext, node_id: str) -> None:
+    """Fail a step when its provider marks an observation as required."""
+    missing = [artifact for artifact_node, artifact in context.evidence_artifacts
+               if artifact_node == node_id and artifact.required and artifact.status != "available"]
+    if missing:
+        details = "; ".join(
+            "%s (%s)" % (artifact.kind, artifact.diagnostic or artifact.status)
+            for artifact in missing
+        )
+        raise RuntimeError("required evidence is unavailable or invalid: " + details)
 
 
 def _write_execution_state(run_dir: Path, queue: ManagedExecutionQueue) -> None:

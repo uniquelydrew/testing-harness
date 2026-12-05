@@ -10,7 +10,6 @@ from automation_harness.core.execution_context import ExecutionContextStack, bin
 from automation_harness.core.services import AutomationServices, ServiceKey, ServiceRegistry
 from automation_harness.core.step_registry import StepInvocationResult, StepRegistry, load_step_libraries
 from automation_harness.core.variables import VariableRef, VariableStore
-from automation_harness.reference.protocol import ReferenceClient
 from automation_harness.utils.evidence import EvidenceRecorder
 
 if TYPE_CHECKING:
@@ -27,11 +26,12 @@ class TestContext:
     capabilities: frozenset[str]
     steps: StepRegistry
     globals: VariableStore | None = None
-    reference: ReferenceClient | None = None
+    reference: Any | None = None
     services: AutomationServices | None = None
     service_registry: ServiceRegistry | None = None
     execution: ExecutionContextStack = field(default_factory=ExecutionContextStack)
     window_orchestrator: Any | None = None
+    evidence_artifacts: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.globals is None:
@@ -91,24 +91,7 @@ class TestContext:
         steps = load_step_libraries(step_library_values)
         _write_step_catalog(run_dir, steps)
 
-        if backend == "reference":
-            socket_path = os.environ.get("AUTOMATION_HARNESS_SOCKET")
-            if not socket_path:
-                raise RuntimeError("reference backend selected without AUTOMATION_HARNESS_SOCKET")
-            return cls(
-                backend=backend,
-                run_dir=run_dir,
-                evidence=evidence,
-                components=components,
-                capabilities=capabilities,
-                steps=steps,
-                globals=global_variables,
-                reference=ReferenceClient(socket_path),
-            )
-        # Environment construction is a legacy adapter.  It is intentionally
-        # generic so third-party providers do not need a core edit merely to
-        # create a context for subprocess-based execution.
-        return cls(
+        context = cls(
             backend=backend,
             run_dir=run_dir,
             evidence=evidence,
@@ -117,6 +100,11 @@ class TestContext:
             steps=steps,
             globals=global_variables,
         )
+        # Backend-specific environment contracts are retained as a narrow
+        # compatibility adapter rather than a generic context branch.
+        from automation_harness.compat.context_environment import configure_legacy_environment_context
+        configure_legacy_environment_context(context, os.environ)
+        return context
 
     def component(self, component_id: str) -> ComponentHandle:
         # Historical component behavior is installed only when component work is
@@ -207,7 +195,7 @@ class TestContext:
         assert self.services is not None
         return self.services
 
-    def require_reference(self) -> ReferenceClient:
+    def require_reference(self) -> Any:
         if self.reference is None:
             raise RuntimeError("operation requires the synthetic reference backend")
         return self.reference
@@ -219,6 +207,20 @@ class TestContext:
     def require_service(self, key: ServiceKey[Any]) -> Any:
         assert self.service_registry is not None
         return self.service_registry.require(key)
+
+    def publish_evidence(self, artifact: Any) -> None:
+        """Publish domain evidence for the currently executing action.
+
+        Evidence remains append-only in the run event log while this small
+        execution-scoped collection lets the common runtime enforce required
+        evidence without knowing the provider's artifact type.
+        """
+        from automation_harness.models.evidence_artifact import EvidenceArtifact
+        if not isinstance(artifact, EvidenceArtifact):
+            raise TypeError("published evidence must be an EvidenceArtifact")
+        node_id = getattr(self, "execution_node_id", None)
+        self.evidence_artifacts.append((node_id, artifact))
+        self.evidence.record("evidence_artifact", node_id=node_id, **artifact.to_dict())
 
 
 def _write_step_catalog(run_dir: Path, registry: StepRegistry) -> None:

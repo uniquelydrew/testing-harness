@@ -40,6 +40,10 @@ class ExecutionBackend(ABC):
         """Return optional observational evidence for a step."""
         return None
 
+    def cancellation_reason(self) -> str | None:
+        """Return a cooperative cancellation reason, if execution must stop."""
+        return None
+
     @abstractmethod
     def start(self, *, run_dir: Path) -> dict[str, str]:
         """Start the backend and return environment variables required by tests."""
