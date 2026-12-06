@@ -43,7 +43,9 @@ options. A factory returns `RuntimeComposition`, allowing an additive backend,
 action provider, and evidence provider to execute through the ordinary
 `automation-run test run` path. The synthetic fixture exposes
 `automation_harness.examples.synthetic_composition:composition` as a headless
-example.
+example. The pytest adapter accepts the matching repeatable
+`--ah-composition MODULE:FACTORY` option, and the same synthetic domain is
+exercised through both public execution interfaces.
 
 ## Qualification evidence and remaining limitation
 
