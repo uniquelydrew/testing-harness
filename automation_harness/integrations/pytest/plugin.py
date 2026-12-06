@@ -13,6 +13,7 @@ from automation_harness.authoring.project import AuthoringProject
 from automation_harness.backends.live_desktop import LiveDesktopBackend
 from automation_harness.backends.reference import ReferenceBackend
 from automation_harness.core.test_plan import load_plan
+from automation_harness.core.extensions import load_runtime_compositions
 from automation_harness.integrations.pytest.lifecycle import run_command
 from automation_harness.runner.plan_execution import execute_plan
 from automation_harness.runner.plan_resources import resolve_plan_resources
@@ -42,9 +43,11 @@ def parse_variable_overrides(values):
 def pytest_addoption(parser):
     group = parser.getgroup("automation-harness", "Automation Harness .ahplan integration")
     group.addoption(
-        "--ah-backend", choices=("live-desktop", "reference"), default="live-desktop",
+        "--ah-backend", default="live-desktop",
         help="Execution backend for collected .ahplan tests (default: live-desktop)",
     )
+    group.addoption("--ah-composition", dest="ah_compositions", action="append", default=[], metavar="MODULE:FACTORY",
+                    help="explicit runtime composition providing extension backends/actions/evidence")
     group.addoption("--ah-project", default=None, metavar="PATH", help="Optional .ahproject owning the collected plans")
     group.addoption("--ah-runs-dir", default=None, metavar="PATH", help="Directory for authoritative harness run artifacts")
     group.addoption("--ah-var", action="append", default=[], metavar="NAME=VALUE", help="Override a top-level plan variable (JSON values accepted)")
@@ -133,7 +136,11 @@ class HarnessPlanItem(pytest.Item):
                 display_mode=options.getoption("ah_reference_display"),
             )
         else:
-            backend = LiveDesktopBackend()
+            if backend_name == "live-desktop":
+                backend = LiveDesktopBackend()
+            else:
+                backend = load_runtime_compositions(options.getoption("ah_compositions")).backend_registry().create(backend_name)
+        composition = load_runtime_compositions(options.getoption("ah_compositions"))
         configured_runs = options.getoption("ah_runs_dir")
         runs_dir = Path(configured_runs).expanduser().resolve() if configured_runs else runtime_path("runs")
 
@@ -155,6 +162,8 @@ class HarnessPlanItem(pytest.Item):
                 variable_overrides=overrides, component_repository=resources.repository,
                 reusable_steps=resources.reusable_steps,
                 execution_mode=options.getoption("ah_repository_mode"),
+                action_providers=composition.action_providers,
+                evidence_providers=composition.evidence_providers,
             )
         except Exception as exc:
             execution_error = exc

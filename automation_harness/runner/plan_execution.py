@@ -14,16 +14,15 @@ from automation_harness.core.completion import await_step_completion
 from automation_harness.core.component_repository import ComponentRepository, ComponentRepositoryError
 from automation_harness.core.reusable_step_expansion import expand_reusable_steps
 from automation_harness.core.reusable_steps import ReusableStepDefinition
-from automation_harness.core.step_registry import default_step_registry
+from automation_harness.core.extensions import ActionProvider, BuiltinActionProvider, EvidenceProvider, compose_step_registry, provider_validation_issues
+from automation_harness.core.step_registry import StepRegistry
 from automation_harness.core.test_context import TestContext
 from automation_harness.core.test_plan import ManagedExecutionQueue, repository_from_plan, validate_plan, validate_plan_components, validate_plan_execution
 from automation_harness.core.variables import VariableRef, VariableStore
 from automation_harness.models.plan import PlanVariableRef, StepStatus, TestPlan
 from automation_harness.models.run import RunResult, utc_now
-from automation_harness.reference.protocol import ReferenceClient
 from automation_harness.reporting.artifacts import RunArtifacts
 from automation_harness.reporting.html_report import render_html_report
-from automation_harness.runner.pre_step_evidence import collect_pre_step_evidence
 from automation_harness.core.repository_preparation import RepositoryQualifier, RepositoryResolver
 
 
@@ -55,6 +54,9 @@ def execute_plan(
     reusable_steps: Mapping[str, ReusableStepDefinition] | None = None,
     execution_mode: str | None = None,
     source_plan_path: Path | None = None,
+    registry: StepRegistry | None = None,
+    action_providers: tuple[ActionProvider, ...] = (),
+    evidence_providers: tuple[EvidenceProvider, ...] = (),
 ) -> RunResult:
     """Execute a validated declarative or compiled TestPlan using installed steps.
 
@@ -80,7 +82,11 @@ def execute_plan(
         compiled_artifact_sha256=compiled_artifact.digest if compiled_artifact else None,
     )
 
-    registry = default_step_registry()
+    # A caller-supplied catalog is execution-scoped.  The legacy catalog is
+    # copied so project execution cannot mutate process-global registrations.
+    using_compatibility_catalog = registry is None
+    registry = registry or compose_step_registry(*action_providers)
+    active_action_providers = ((BuiltinActionProvider(),) if using_compatibility_catalog else ()) + action_providers
     initial_variables = dict(plan.variables)
     if variable_overrides:
         initial_variables.update(variable_overrides)
@@ -111,6 +117,7 @@ def execute_plan(
                 backend_capabilities=backend.capabilities,
                 allowed_step_risks=backend.allowed_step_risks,
                 mode=execution_mode,
+                validate_components=False,
             )
             components, issues = prepared.repository, list(prepared.issues)
         else:
@@ -118,8 +125,10 @@ def execute_plan(
                 runtime_plan, canonical_repository=compiled_artifact.component_repository(), registry=registry,
                 backend_capabilities=backend.capabilities, allowed_step_risks=backend.allowed_step_risks,
                 mode="portable",
+                validate_components=False,
             )
             components, issues = prepared.repository, list(prepared.issues)
+        issues.extend(provider_validation_issues(runtime_plan, registry, active_action_providers, components))
     except Exception as exc:
         result.validation_errors = ["plan qualification: %s: %s" % (type(exc).__name__, exc)]
         result.exit_code = 2
@@ -162,13 +171,6 @@ def execute_plan(
             raise RuntimeError(f"backend failed health check: {health.details}")
 
         variables = VariableStore(recorder, initial_variables)
-        reference = None
-        if backend.name == "reference":
-            socket_path = backend_env.get("AUTOMATION_HARNESS_SOCKET")
-            if not socket_path:
-                raise RuntimeError("reference backend did not provide AUTOMATION_HARNESS_SOCKET")
-            reference = ReferenceClient(socket_path)
-
         context = TestContext(
             backend=backend.name,
             run_dir=artifacts.root,
@@ -177,12 +179,21 @@ def execute_plan(
             capabilities=backend.capabilities,
             steps=registry,
             globals=variables,
-            reference=reference,
         )
+        backend.configure_context(context, backend_env)
+        active_evidence_providers = tuple(backend.evidence_providers()) + tuple(evidence_providers)
         _write_catalog(artifacts.root, registry)
         _write_execution_state(artifacts.root, queue)
 
         while True:
+            cancellation = backend.cancellation_reason()
+            if cancellation:
+                cancelled = queue.cancel_remaining()
+                result.exit_code = 1
+                result.validation_errors.append("execution cancelled: " + cancellation)
+                recorder.record("plan_execution_cancelled", reason=cancellation, nodes=list(cancelled))
+                _write_execution_state(artifacts.root, queue)
+                break
             ready = queue.ready()
             if not ready:
                 break
@@ -207,7 +218,7 @@ def execute_plan(
                     # The target's owning window must be ready before evidence
                     # capture, otherwise a screenshot may show an occluding
                     # harness window even though dispatch later succeeds.
-                    prepared = context.prepare_gui_step(definition.name, resolved_inputs)
+                    prepared = backend.prepare_step(context, definition, resolved_inputs)
                     if prepared is not None:
                         recorder.record(
                             "step_window_prepared",
@@ -217,19 +228,23 @@ def execute_plan(
                     # Evidence is observational: capture before invocation and never
                     # let a collector failure change execution or assertion results.
                     try:
-                        pre_evidence = collect_pre_step_evidence(context, node_id, resolved_inputs)
-                        recorder.record("pre_step_evidence", **pre_evidence.to_dict())
+                        pre_evidence = backend.collect_pre_step_evidence(context, node_id, resolved_inputs)
+                        if pre_evidence is not None:
+                            recorder.record("pre_step_evidence", **pre_evidence.to_dict())
                     except Exception as evidence_error:
                         recorder.record("pre_step_evidence", node_id=node_id,
                                         attempt_id="attempt-001", capture_phase="pre_execution",
                                         evidence_status="unavailable", expected_components=0,
                                         captured_components=0, components=[],
                                         diagnostic="%s: %s" % (type(evidence_error).__name__, evidence_error))
+                    _collect_provider_evidence(context, active_evidence_providers, node_id, resolved_inputs)
+                    _require_evidence(context, node_id)
                     invocation = context.run_step_detailed(
                         definition.name,
                         **resolved_inputs,
                         bind_outputs=call.outputs,
                     )
+                    _require_evidence(context, node_id)
                     await_step_completion(context, call, resolved_inputs)
                     context_effect = call.scope.get("context")
                     if context_effect is not None:
@@ -290,7 +305,15 @@ def execute_plan(
         result.validation_errors.append(f"runtime error: {type(exc).__name__}: {exc}")
         recorder.record("plan_run_error", error=result.validation_errors[-1])
     finally:
-        backend.stop()
+        try:
+            backend.stop()
+        except Exception as cleanup_error:
+            cleanup = "backend cleanup failed: %s: %s" % (type(cleanup_error).__name__, cleanup_error)
+            result.validation_errors.append(cleanup)
+            recorder.record("backend_cleanup_failed", error=cleanup)
+            # Do not obscure the actionable execution/validation failure.
+            if result.exit_code in (None, 0):
+                result.exit_code = 3
 
     return _finalize(
         runtime_plan,
@@ -314,6 +337,35 @@ def _resolve_plan_value(value: Any, variables: VariableStore) -> Any:
     if isinstance(value, dict):
         return {key: _resolve_plan_value(item, variables) for key, item in value.items()}
     return value
+
+
+def _require_evidence(context: TestContext, node_id: str) -> None:
+    """Fail a step when its provider marks an observation as required."""
+    missing = [artifact for artifact_node, artifact in context.evidence_artifacts
+               if artifact_node == node_id and artifact.required and artifact.status != "available"]
+    if missing:
+        details = "; ".join(
+            "%s (%s)" % (artifact.kind, artifact.diagnostic or artifact.status)
+            for artifact in missing
+        )
+        raise RuntimeError("required evidence is unavailable or invalid: " + details)
+
+
+def _collect_provider_evidence(context: TestContext, providers, node_id: str, inputs: Mapping[str, Any]) -> None:
+    """Collect each provider independently; required failures become artifacts."""
+    from automation_harness.models.evidence_artifact import EvidenceArtifact
+    for provider in providers:
+        name = str(getattr(provider, "name", type(provider).__name__))
+        required = bool(getattr(provider, "required", False))
+        try:
+            artifacts = provider.collect(context, node_id, dict(inputs))
+            for artifact in artifacts:
+                context.publish_evidence(artifact)
+        except Exception as exc:
+            context.publish_evidence(EvidenceArtifact(
+                kind=name, status="unavailable", required=required,
+                diagnostic="%s: %s" % (type(exc).__name__, exc),
+            ))
 
 
 def _write_execution_state(run_dir: Path, queue: ManagedExecutionQueue) -> None:

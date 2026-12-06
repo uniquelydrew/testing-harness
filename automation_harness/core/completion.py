@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from automation_harness.core.component_handle import ComponentResolutionError
+from automation_harness.core.errors import ComponentResolutionError
 from automation_harness.core.predicates import compare, evaluate_state
 from automation_harness.models.plan import PlanVariableRef, StepCall
 from automation_harness.models.gui import ObjectType

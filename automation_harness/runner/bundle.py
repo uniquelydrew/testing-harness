@@ -110,10 +110,15 @@ class TestBundle:
                 if not isinstance(example, str) or not example.strip():
                     raise BundleError("GTK Demo backend requires a non-empty backend.example")
             elif backend["kind"] not in {"reference", "live-desktop"}:
-                raise BundleError(
-                    f"unsupported manifest.backend kind: {backend['kind']!r}; "
-                    "application launch/setup belongs in plan steps"
-                )
+                composition = backend.get("composition")
+                if not isinstance(composition, str) or not composition.strip():
+                    raise BundleError(
+                        f"unsupported manifest.backend kind: {backend['kind']!r}; "
+                        "application launch/setup belongs in plan steps"
+                    )
+                # Unknown kinds are additive only when the manifest makes its
+                # explicit composition boundary visible. This preserves the
+                # historic rejection of undeclared application-launch kinds.
 
         return cls(
             root=root,

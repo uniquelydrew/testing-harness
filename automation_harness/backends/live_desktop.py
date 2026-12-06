@@ -75,3 +75,18 @@ class LiveDesktopBackend(ExecutionBackend):
     def stop(self) -> None:
         # The desktop session and applications are external to this backend.
         return None
+
+    def configure_context(self, context, environment) -> None:
+        # Kept at the desktop composition boundary so the generic context does
+        # not import desktop orchestration classes.
+        from automation_harness.core.window_orchestration import WindowOrchestrator
+        from automation_harness.core.locator_matching import install as install_locator_matching
+        install_locator_matching()
+        context.window_orchestrator = WindowOrchestrator()
+
+    def prepare_step(self, context, definition, inputs):
+        return context.prepare_gui_step(definition.name, inputs)
+
+    def collect_pre_step_evidence(self, context, node_id, inputs):
+        from automation_harness.runner.pre_step_evidence import collect_pre_step_evidence
+        return collect_pre_step_evidence(context, node_id, inputs)

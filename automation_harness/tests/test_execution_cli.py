@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from automation_harness.core.test_plan import save_plan
-from automation_harness.models.plan import StepCall, TestPlan
+from automation_harness.models.plan import PlanVariableRef, StepCall, TestPlan
 from automation_harness.runner import cli, live_cli
 from automation_harness.runner.cli import main
 
@@ -37,6 +37,45 @@ def test_test_run_is_an_explicit_alias_for_single_plan_execution(tmp_path, capsy
     assert main(["test", "run", str(plan), *_reference_options(tmp_path / "runs")]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["exit_code"] == 0
+
+
+def test_cli_loads_an_explicit_headless_domain_composition(tmp_path, capsys):
+    plan = TestPlan(
+        name="Synthetic CLI",
+        steps=(
+            StepCall("measure", "synthetic.measure", {"amount": 2.0}, {"value": "reading"}),
+            StepCall("check", "validation.equal", {
+                "name": "reading", "actual": PlanVariableRef("reading"), "expected": 2.0,
+            }),
+        ),
+    )
+    path = tmp_path / "synthetic.ahplan"
+    save_plan(plan, path)
+    assert main([
+        "test", "run", str(path), "--backend", "synthetic-measurement",
+        "--composition", "automation_harness.examples.synthetic_composition:composition",
+        "--runs-dir", str(tmp_path / "runs"),
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["exit_code"] == 0
+
+
+def test_bundle_cli_loads_an_extension_backend_from_its_composition(tmp_path, capsys):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tmp_path / "manifest.yaml").write_text(
+        """name: synthetic-bundle
+version: 1
+requires: []
+backend: {kind: synthetic-measurement, composition: automation_harness.examples.synthetic_composition:composition}
+tests:
+  - tests/test_ok.py
+""", encoding="utf-8",
+    )
+    (tests / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    assert main([
+        "run", str(tmp_path), "--runs-dir", str(tmp_path / "runs"),
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["exit_code"] == 0
 
 
 def test_batch_and_project_run_persist_and_expose_project_execution(tmp_path, capsys):

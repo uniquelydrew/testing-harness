@@ -16,6 +16,7 @@ from automation_harness.core.component_repository import ComponentRepository
 from automation_harness.core.compiler import compile_test, load_compiled_test
 from automation_harness.core.visual_baselines import VisualProfile, approve_visual_candidate, reject_visual_candidate, stage_visual_candidate
 from automation_harness.core.step_registry import default_step_registry
+from automation_harness.core.extensions import load_runtime_compositions
 from automation_harness.core.test_plan import derive_execution_state, load_plan, validate_plan, validate_plan_components, validate_plan_execution
 from automation_harness.runner.bundle import BundleError, TestBundle
 from automation_harness.runner.execution import execute_bundle
@@ -52,7 +53,30 @@ def _backend(name: str, args: argparse.Namespace, backend_config: dict | None = 
             executable=getattr(args, "gtk_demo_executable", None),
             display_mode=getattr(args, "gtk_demo_display", "virtual"),
         )
-    raise ValueError(name)
+    try:
+        specifications = list(getattr(args, "compositions", ()) or ())
+        declared = (backend_config or {}).get("composition")
+        if isinstance(declared, str) and declared.strip() and declared not in specifications:
+            specifications.append(declared)
+        return load_runtime_compositions(specifications).backend_registry().create(name)
+    except ValueError:
+        raise ValueError(name) from None
+
+
+def _composition(args: argparse.Namespace):
+    cached = getattr(args, "_runtime_composition", None)
+    if cached is None:
+        cached = load_runtime_compositions(getattr(args, "compositions", ()) or ())
+        setattr(args, "_runtime_composition", cached)
+    return cached
+
+
+def _execution_extensions(args: argparse.Namespace) -> dict:
+    composition = _composition(args)
+    return {
+        "action_providers": composition.action_providers,
+        "evidence_providers": composition.evidence_providers,
+    }
 
 
 def _add_reference_options(parser: argparse.ArgumentParser) -> None:
@@ -77,7 +101,9 @@ def _add_gtk_demo_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_test_execution_options(parser: argparse.ArgumentParser) -> None:
     """Install the options shared by every declarative test execution path."""
-    parser.add_argument("--backend", choices=_BACKEND_CHOICES, default="live-desktop")
+    parser.add_argument("--backend", default="live-desktop")
+    parser.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY",
+                        help="explicit runtime composition providing extension backends/actions/evidence")
     parser.add_argument("--runs-dir", type=Path, default=_default_runs_dir())
     parser.add_argument("--var", dest="variables", action="append", default=[], metavar="NAME=VALUE")
     _add_reference_options(parser)
@@ -90,7 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate = sub.add_parser("validate", help="statically validate a test bundle without starting a backend")
     validate.add_argument("bundle", type=Path)
-    validate.add_argument("--backend", choices=_BACKEND_CHOICES)
+    validate.add_argument("--backend")
+    validate.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY")
     _add_reference_options(validate)
     _add_gtk_demo_options(validate)
 
@@ -145,7 +172,8 @@ def build_parser() -> argparse.ArgumentParser:
     plan_compile.add_argument("--components", type=Path, help="additional object repository to overlay before compilation")
     plan_run = plan_sub.add_parser("run", help="execute a declarative TestPlan using installed registered steps only")
     plan_run.add_argument("path", type=Path)
-    plan_run.add_argument("--backend", choices=_BACKEND_CHOICES, default="live-desktop")
+    plan_run.add_argument("--backend", default="live-desktop")
+    plan_run.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY")
     plan_run.add_argument("--runs-dir", type=Path, default=_default_runs_dir())
     plan_run.add_argument("--var", dest="variables", action="append", default=[], metavar="NAME=VALUE")
     plan_run.add_argument("--components", type=Path, help="additional object repository to overlay for execution")
@@ -224,7 +252,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="validate and execute a bundle")
     run.add_argument("bundle", type=Path)
-    run.add_argument("--backend", choices=_BACKEND_CHOICES)
+    run.add_argument("--backend")
+    run.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY")
     run.add_argument("--runs-dir", type=Path, default=_default_runs_dir())
     run.add_argument("-v", "--verbose", action="store_true")
     run.add_argument(
@@ -361,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                 runs_dir=args.runs_dir.resolve(),
                 variable_overrides=variable_overrides,
                 compiled_artifact=artifact,
+                **_execution_extensions(args),
             )
             print(json.dumps(result.to_dict(), indent=2, default=str))
             return int(result.exit_code or 0)
@@ -492,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
                 variable_overrides=variable_overrides,
                 component_repository=canonical_repository,
                 execution_mode=args.repository_mode,
+                **_execution_extensions(args),
             )
             print(json.dumps(result.to_dict(), indent=2, default=str))
             return int(result.exit_code or 0)

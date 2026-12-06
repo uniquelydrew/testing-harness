@@ -267,6 +267,34 @@ steps:
     assert "harness_result_class" in xml.read_text(encoding="utf-8")
 
 
+def test_pytest_adapter_loads_an_explicit_headless_domain_composition(pytester):
+    pytester.makeconftest('pytest_plugins = ["automation_harness.integrations.pytest.plugin"]')
+    plan = pytester.path / "synthetic.ahplan"
+    plan.write_text(
+        """name: synthetic-pytest
+version: 1
+variables: {}
+objects: {}
+step_definitions: {}
+steps:
+  - id: measure
+    step: synthetic.measure
+    inputs: {amount: 3.0}
+    outputs: {value: reading}
+  - id: check
+    step: validation.equal
+    inputs: {name: reading, actual: {$var: reading}, expected: 3.0}
+""", encoding="utf-8",
+    )
+    result = pytester.runpytest_subprocess(
+        "-p", "automation_harness.integrations.pytest.plugin", "-q", str(plan),
+        "--ah-backend=synthetic-measurement",
+        "--ah-composition=automation_harness.examples.synthetic_composition:composition",
+        "--ah-runs-dir=" + str(pytester.path / "runs"),
+    )
+    result.assert_outcomes(passed=1)
+
+
 def test_reference_plan_failure_produces_step_failure(pytester):
     pytester.makeconftest('pytest_plugins = ["automation_harness.integrations.pytest.plugin"]')
     plan = pytester.path / "reference-failure.ahplan"

@@ -161,6 +161,22 @@ class StepRegistry:
         for name in names:
             self._lookup[name] = definition
 
+    def extend(self, definitions: Iterable[StepDefinition]) -> None:
+        """Register a provider's definitions atomically with deterministic errors."""
+        definitions = tuple(definitions)
+        probe = StepRegistry()
+        probe._canonical.update(self._canonical)
+        probe._lookup.update(self._lookup)
+        for definition in definitions:
+            probe.register(definition)
+        self._canonical, self._lookup = probe._canonical, probe._lookup
+
+    def copy(self) -> "StepRegistry":
+        clone = StepRegistry()
+        clone._canonical.update(self._canonical)
+        clone._lookup.update(self._lookup)
+        return clone
+
     def get(self, name: str) -> StepDefinition:
         try:
             return self._lookup[name]
@@ -268,6 +284,7 @@ def step(
     risk: str = "read_only",
     aliases: Iterable[str] = (),
     outputs: Mapping[str, str] | Iterable[str] = (),
+    registry: StepRegistry | None = None,
 ) -> Callable[[StepCallable], StepCallable]:
     """Register one reusable step with UFT-style input/output metadata.
 
@@ -374,7 +391,7 @@ def step(
             implementation_digest=_implementation_digest(function),
         )
         setattr(wrapped, "__automation_step__", definition)
-        _DEFAULT_REGISTRY.register(definition)
+        (registry or _DEFAULT_REGISTRY).register(definition)
         return wrapped
 
     return decorator

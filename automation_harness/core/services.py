@@ -1,7 +1,63 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol, Sequence
+from typing import Any, Generic, Protocol, Sequence, TypeVar
+
+
+T = TypeVar("T")
+
+
+class ServiceResolutionError(RuntimeError):
+    """Raised when an execution-scoped service cannot be resolved."""
+
+
+@dataclass(frozen=True)
+class ServiceKey(Generic[T]):
+    """A typed, namespaced service identity.
+
+    Providers own their keys.  This makes a service addition additive and avoids
+    accidental collisions between two domains that happen to use the same
+    implementation type.
+    """
+
+    namespace: str
+    name: str
+
+    def __post_init__(self) -> None:
+        if not self.namespace or not self.name:
+            raise ValueError("service keys require non-empty namespace and name")
+
+    @property
+    def identifier(self) -> str:
+        return "%s.%s" % (self.namespace, self.name)
+
+
+class ServiceRegistry:
+    """One execution's typed service container.
+
+    Registration is deliberately single-assignment.  A registry is never a
+    process-global fallback; callers compose one at their execution boundary.
+    """
+
+    def __init__(self) -> None:
+        self._services: dict[ServiceKey[Any], Any] = {}
+
+    def register(self, key: ServiceKey[T], service: T) -> None:
+        if key in self._services:
+            raise ServiceResolutionError("service %s is already registered" % key.identifier)
+        self._services[key] = service
+
+    def get(self, key: ServiceKey[T], default: T | None = None) -> T | None:
+        return self._services.get(key, default)
+
+    def require(self, key: ServiceKey[T]) -> T:
+        try:
+            return self._services[key]
+        except KeyError as exc:
+            raise ServiceResolutionError("service %s is unavailable in this execution" % key.identifier) from exc
+
+    def identifiers(self) -> tuple[str, ...]:
+        return tuple(sorted(key.identifier for key in self._services))
 
 
 class TrackingService(Protocol):

@@ -21,3 +21,22 @@ def test_validator_reports_unknown_literal_component_reference(tmp_path: Path):
 
     assert any("unknown component reference" in issue.message for issue in issues)
     assert any("reference.threat.medium" in issue.message for issue in issues)
+
+
+def test_bundle_manifest_accepts_an_extension_backend_kind(tmp_path: Path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tmp_path / "manifest.yaml").write_text(
+        """name: extension-bundle
+version: 1
+requires: []
+backend: {kind: synthetic-measurement, composition: automation_harness.examples.synthetic_composition:composition}
+tests:
+  - tests/test_ok.py
+""", encoding="utf-8",
+    )
+    (tests / "test_ok.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
+    assert Bundle.load(tmp_path).backend == {
+        "kind": "synthetic-measurement",
+        "composition": "automation_harness.examples.synthetic_composition:composition",
+    }

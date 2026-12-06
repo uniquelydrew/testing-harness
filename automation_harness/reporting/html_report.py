@@ -16,6 +16,7 @@ def render_html_report(path: Path, events_path: Path, plan, result) -> None:
     assertions = _assertions_by_node(events)
     pre_step_evidence = {str(event.get('node_id')): event for event in events
                          if event.get('event') == 'pre_step_evidence'}
+    artifacts_by_node = _artifacts_by_node(events)
     groups = _group_steps(plan.steps)
     status = "PASS" if result.exit_code == 0 else "FAIL"
     failed_assertions = sum(
@@ -75,6 +76,8 @@ def render_html_report(path: Path, events_path: Path, plan, result) -> None:
             body.append('<div class="step-body">')
             if evidence:
                 body.append(_render_pre_step_evidence(evidence))
+            for artifact in artifacts_by_node.get(call.node_id, ()):
+                body.append(_render_evidence_artifact(artifact))
             if event.get("error"):
                 body.append('<div class="failure-message">%s</div>' % html.escape(str(event["error"])))
             for assertion in assertions.get(call.node_id, ()):
@@ -163,6 +166,35 @@ def _assertions_by_node(events: Iterable[Mapping[str, Any]]) -> dict[str | None,
         key = node_id if isinstance(node_id, str) else None
         result.setdefault(key, []).append(event)
     return result
+
+
+def _artifacts_by_node(events: Iterable[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+    result: dict[str, list[Mapping[str, Any]]] = {}
+    for event in events:
+        if event.get("event") != "evidence_artifact" or not isinstance(event.get("node_id"), str):
+            continue
+        result.setdefault(event["node_id"], []).append(event)
+    return result
+
+
+def _render_evidence_artifact(artifact: Mapping[str, Any]) -> str:
+    kind = html.escape(str(artifact.get("kind") or "artifact"))
+    status = html.escape(str(artifact.get("status") or "available"))
+    units = artifact.get("units")
+    data = artifact.get("data") if isinstance(artifact.get("data"), Mapping) else {}
+    title = "Evidence: %s — %s" % (kind, status)
+    parts = ['<section class="pre-step-evidence"><h4>%s</h4>' % title]
+    if units:
+        parts.append('<p>Units: %s</p>' % html.escape(str(units)))
+    if data:
+        parts.append('<pre>%s</pre>' % html.escape(json.dumps(dict(data), indent=2, sort_keys=True, default=str)))
+    if artifact.get("path"):
+        safe_path = quote(str(artifact["path"]), safe="/._-")
+        parts.append('<a class="artifact-link" href="%s">%s</a>' % (safe_path, html.escape(str(artifact["path"]))))
+    if artifact.get("diagnostic"):
+        parts.append('<p class="muted">%s</p>' % html.escape(str(artifact["diagnostic"])))
+    parts.append("</section>")
+    return "".join(parts)
 
 
 def _step_display_name(call) -> str:

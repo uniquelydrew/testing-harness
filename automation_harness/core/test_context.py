@@ -3,24 +3,17 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, TYPE_CHECKING
 
-from automation_harness.core.component_handle import ComponentHandle
 from automation_harness.core.component_repository import ComponentRepository
 from automation_harness.core.execution_context import ExecutionContextStack, bind_component_lineage
-from automation_harness.core.javafx_menu_execution import install_javafx_menu_execution
-from automation_harness.core.resolution_retry import install_component_handle_retry
-from automation_harness.core.services import AutomationServices
+from automation_harness.core.services import AutomationServices, ServiceKey, ServiceRegistry
 from automation_harness.core.step_registry import StepInvocationResult, StepRegistry, load_step_libraries
 from automation_harness.core.variables import VariableRef, VariableStore
-from automation_harness.core.window_orchestration import WindowOrchestrator
-from automation_harness.models.gui import ActionType
-from automation_harness.reference.protocol import ReferenceClient
 from automation_harness.utils.evidence import EvidenceRecorder
 
-
-install_component_handle_retry(ComponentHandle)
-install_javafx_menu_execution()
+if TYPE_CHECKING:
+    from automation_harness.core.component_handle import ComponentHandle
 
 
 @dataclass
@@ -33,16 +26,18 @@ class TestContext:
     capabilities: frozenset[str]
     steps: StepRegistry
     globals: VariableStore | None = None
-    reference: ReferenceClient | None = None
+    reference: Any | None = None
     services: AutomationServices | None = None
+    service_registry: ServiceRegistry | None = None
     execution: ExecutionContextStack = field(default_factory=ExecutionContextStack)
-    window_orchestrator: WindowOrchestrator | None = None
+    window_orchestrator: Any | None = None
+    evidence_artifacts: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if self.backend == "live-desktop" and self.window_orchestrator is None:
-            self.window_orchestrator = WindowOrchestrator()
         if self.globals is None:
             self.globals = VariableStore(self.evidence)
+        if self.service_registry is None:
+            self.service_registry = ServiceRegistry()
         if self.services is None:
             if self.reference is not None:
                 from automation_harness.reference.services import services_for_reference
@@ -96,33 +91,31 @@ class TestContext:
         steps = load_step_libraries(step_library_values)
         _write_step_catalog(run_dir, steps)
 
-        if backend == "reference":
-            socket_path = os.environ.get("AUTOMATION_HARNESS_SOCKET")
-            if not socket_path:
-                raise RuntimeError("reference backend selected without AUTOMATION_HARNESS_SOCKET")
-            return cls(
-                backend=backend,
-                run_dir=run_dir,
-                evidence=evidence,
-                components=components,
-                capabilities=capabilities,
-                steps=steps,
-                globals=global_variables,
-                reference=ReferenceClient(socket_path),
-            )
-        if backend in {"gtk-demo", "live-desktop"}:
-            return cls(
-                backend=backend,
-                run_dir=run_dir,
-                evidence=evidence,
-                components=components,
-                capabilities=capabilities,
-                steps=steps,
-                globals=global_variables,
-            )
-        raise RuntimeError(f"unsupported or unsafe backend in test context: {backend!r}")
+        context = cls(
+            backend=backend,
+            run_dir=run_dir,
+            evidence=evidence,
+            components=components,
+            capabilities=capabilities,
+            steps=steps,
+            globals=global_variables,
+        )
+        # Backend-specific environment contracts are retained as a narrow
+        # compatibility adapter rather than a generic context branch.
+        from automation_harness.compat.context_environment import configure_legacy_environment_context
+        configure_legacy_environment_context(context, os.environ)
+        return context
 
     def component(self, component_id: str) -> ComponentHandle:
+        # Historical component behavior is installed only when component work is
+        # actually requested, not when the generic runtime is imported.
+        from automation_harness.core.component_handle import ComponentHandle
+        from automation_harness.core.locator_matching import install as install_locator_matching
+        from automation_harness.core.javafx_menu_execution import install_javafx_menu_execution
+        from automation_harness.core.resolution_retry import install_component_handle_retry
+        install_locator_matching()
+        install_component_handle_retry(ComponentHandle)
+        install_javafx_menu_execution()
         definition = self.components.get(component_id)
         scoped = bind_component_lineage(
             definition,
@@ -142,8 +135,11 @@ class TestContext:
         contracts handle any necessary window activation. Actions are still
         rechecked immediately before dispatch by ComponentHandle.execute().
         """
-        if self.backend != "live-desktop":
+        # Compatibility-only legacy helper.  New runtime code calls the
+        # backend hook instead, so importing TestContext remains headless.
+        if getattr(self, "backend", None) != "live-desktop":
             return None
+        from automation_harness.models.gui import ActionType
         actions = {
             "gui.button.click": ActionType.CLICK,
             "gui.text.set": ActionType.SET_TEXT,
@@ -199,10 +195,32 @@ class TestContext:
         assert self.services is not None
         return self.services
 
-    def require_reference(self) -> ReferenceClient:
+    def require_reference(self) -> Any:
         if self.reference is None:
             raise RuntimeError("operation requires the synthetic reference backend")
         return self.reference
+
+    def register_service(self, key: ServiceKey[Any], service: Any) -> None:
+        assert self.service_registry is not None
+        self.service_registry.register(key, service)
+
+    def require_service(self, key: ServiceKey[Any]) -> Any:
+        assert self.service_registry is not None
+        return self.service_registry.require(key)
+
+    def publish_evidence(self, artifact: Any) -> None:
+        """Publish domain evidence for the currently executing action.
+
+        Evidence remains append-only in the run event log while this small
+        execution-scoped collection lets the common runtime enforce required
+        evidence without knowing the provider's artifact type.
+        """
+        from automation_harness.models.evidence_artifact import EvidenceArtifact
+        if not isinstance(artifact, EvidenceArtifact):
+            raise TypeError("published evidence must be an EvidenceArtifact")
+        node_id = getattr(self, "execution_node_id", None)
+        self.evidence_artifacts.append((node_id, artifact))
+        self.evidence.record("evidence_artifact", node_id=node_id, **artifact.to_dict())
 
 
 def _write_step_catalog(run_dir: Path, registry: StepRegistry) -> None:

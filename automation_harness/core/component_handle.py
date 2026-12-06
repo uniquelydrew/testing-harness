@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
 from automation_harness.core.pointer_actions import click_bounds
+from automation_harness.core.errors import ComponentResolutionError
 from automation_harness.core.interaction_preparation import (
     InteractionPreparation,
     PreparationOutcome,
@@ -22,10 +23,6 @@ from automation_harness.drivers.anchored_visual import AnchoredVisualDriver
 from automation_harness.models.component import ComponentDefinition, ComponentState, ResolvedComponent
 from automation_harness.models.gui import ActionType, ExecutionResult, GuiAction, GuiState, ObjectIdentity, ObjectType
 from automation_harness.utils.wait import wait_for as wait_for_value
-
-
-class ComponentResolutionError(RuntimeError):
-    pass
 
 
 class UnsupportedComponentAction(RuntimeError):

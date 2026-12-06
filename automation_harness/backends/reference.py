@@ -157,6 +157,21 @@ class ReferenceBackend(ExecutionBackend):
             self._socket_path = None
         self._display = None
 
+    def configure_context(self, context, environment) -> None:
+        socket_path = environment.get("AUTOMATION_HARNESS_SOCKET")
+        if not socket_path:
+            raise RuntimeError("reference backend did not provide AUTOMATION_HARNESS_SOCKET")
+        client = ReferenceClient(socket_path)
+        context.reference = client
+        from automation_harness.reference.services import services_for_reference
+        context.services = services_for_reference(client)
+
+    def collect_pre_step_evidence(self, context, node_id, inputs):
+        if not self.gui:
+            return None
+        from automation_harness.runner.pre_step_evidence import collect_pre_step_evidence
+        return collect_pre_step_evidence(context, node_id, inputs)
+
     @staticmethod
     def _stop_process(process: subprocess.Popen[str] | None) -> None:
         if process is not None and process.poll() is None:
