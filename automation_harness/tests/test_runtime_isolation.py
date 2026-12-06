@@ -6,7 +6,7 @@ from automation_harness.core.extensions import BackendRegistry, BackendRegistryE
 from automation_harness.core.services import ServiceKey, ServiceRegistry, ServiceResolutionError
 from automation_harness.core.step_registry import StepRegistryError, step
 from automation_harness.core.script_steps import register_script_step
-from automation_harness.examples.synthetic_domain import SyntheticActionProvider, SyntheticBackend, SyntheticBackendProvider
+from automation_harness.examples.synthetic_domain import SyntheticActionProvider, SyntheticBackend, SyntheticBackendProvider, SyntheticEvidenceProvider
 from automation_harness.models.plan import PlanVariableRef, StepCall, TestPlan
 from automation_harness.runner.plan_execution import execute_plan
 
@@ -102,6 +102,26 @@ def test_initialization_failure_still_releases_an_acquired_synthetic_resource(tm
     assert result.exit_code == 3
     assert any("synthetic initialization failure" in issue for issue in result.validation_errors)
     assert backend.meter is not None and backend.meter.released
+
+
+def test_required_evidence_provider_collection_failure_fails_without_leaking_resources(tmp_path: Path):
+    backend = SyntheticBackend()
+    result = execute_plan(
+        _plan(), backend, runs_dir=tmp_path, action_providers=(SyntheticActionProvider(),),
+        evidence_providers=(SyntheticEvidenceProvider(required=True, fail=True),),
+    )
+    assert result.exit_code == 1
+    assert any("synthetic evidence collection failure" in issue for issue in result.validation_errors)
+    assert backend.meter is not None and backend.meter.released
+
+
+def test_builtin_desktop_validation_remains_active_when_an_extension_is_composed(tmp_path: Path):
+    plan = TestPlan("desktop validation", steps=(StepCall(
+        "click", "gui.object.action", {"component_id": "unrecorded", "action": {"type": "click"}},
+    ),))
+    result = execute_plan(plan, SyntheticBackend(), runs_dir=tmp_path, action_providers=(SyntheticActionProvider(),))
+    assert result.exit_code == 2
+    assert any("unknown component" in issue for issue in result.validation_errors)
 
 
 def test_provider_catalogs_are_isolated_even_when_identifiers_overlap():

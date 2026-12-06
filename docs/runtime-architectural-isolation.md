@@ -23,6 +23,12 @@ duplicate action IDs fail deterministically. Services are single-assignment and
 scoped to a single context. Backend `stop` always runs; a cleanup failure is
 recorded separately and never replaces an earlier execution error.
 
+`EvidenceProvider` is independently composable. Its collection failures are
+published as unavailable artifacts; required failures stop the step. The legacy
+desktop pre-step screenshot collector stays behind its backend compatibility
+hook. Built-in desktop object validation is owned by `BuiltinActionProvider`,
+whereas generic qualification performs only structural validation.
+
 `automation_harness.examples.synthetic_domain` is the headless acceptance
 fixture. It owns a synthetic resource, exposes it through a typed service,
 registers a measurement action in an isolated catalog, and emits structured

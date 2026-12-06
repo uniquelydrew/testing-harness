@@ -40,6 +40,10 @@ class ExecutionBackend(ABC):
         """Return optional observational evidence for a step."""
         return None
 
+    def evidence_providers(self) -> tuple[Any, ...]:
+        """Return provider-owned evidence collectors for one execution."""
+        return ()
+
     def cancellation_reason(self) -> str | None:
         """Return a cooperative cancellation reason, if execution must stop."""
         return None

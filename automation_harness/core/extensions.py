@@ -5,7 +5,7 @@ modules.  Applications compose providers at their edge, per execution.
 """
 from __future__ import annotations
 
-from typing import Callable, Protocol, Sequence
+from typing import Any, Callable, Iterable, Protocol, Sequence
 
 from automation_harness.core.step_registry import StepRegistry, default_step_registry
 
@@ -48,6 +48,17 @@ class ActionProvider(Protocol):
 
     def validate_plan(self, plan, registry: StepRegistry) -> Sequence[str]: ...
 
+    def validate_resources(self, plan, repository, registry: StepRegistry) -> Sequence[str]: ...
+
+
+class EvidenceProvider(Protocol):
+    """Collects domain evidence without coupling the runtime to its format."""
+
+    name: str
+    required: bool
+
+    def collect(self, context: Any, node_id: str, inputs: dict[str, Any]) -> Iterable[Any]: ...
+
 
 class BuiltinActionProvider:
     """Compatibility provider for the historical built-in action catalog."""
@@ -57,6 +68,12 @@ class BuiltinActionProvider:
 
     def validate_plan(self, plan, registry: StepRegistry) -> Sequence[str]:
         return ()
+
+    def validate_resources(self, plan, repository, registry: StepRegistry) -> Sequence[str]:
+        # Legacy object repository semantics belong to the desktop provider,
+        # not to generic structural plan validation.
+        from automation_harness.core.test_plan import validate_plan_components
+        return validate_plan_components(plan, repository)
 
 
 def compose_step_registry(*providers: ActionProvider, include_builtin: bool = True) -> StepRegistry:
@@ -74,8 +91,11 @@ def compose_step_registry(*providers: ActionProvider, include_builtin: bool = Tr
     return registry
 
 
-def provider_validation_issues(plan, registry: StepRegistry, providers: Sequence[ActionProvider]) -> list[str]:
+def provider_validation_issues(plan, registry: StepRegistry, providers: Sequence[ActionProvider], repository=None) -> list[str]:
     issues: list[str] = []
     for provider in providers:
         issues.extend(str(issue) for issue in provider.validate_plan(plan, registry))
+        resource_validator = getattr(provider, "validate_resources", None)
+        if repository is not None and callable(resource_validator):
+            issues.extend(str(issue) for issue in resource_validator(plan, repository, registry))
     return issues

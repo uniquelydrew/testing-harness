@@ -77,6 +77,24 @@ class SyntheticBackendProvider:
         registry.register(SyntheticBackend.name, SyntheticBackend)
 
 
+class SyntheticEvidenceProvider:
+    """Small independent collection provider used by headless acceptance tests."""
+
+    name = "synthetic-observation"
+
+    def __init__(self, *, required: bool = False, fail: bool = False) -> None:
+        self.required = required
+        self.fail = fail
+
+    def collect(self, context, node_id: str, inputs):
+        if self.fail:
+            raise RuntimeError("synthetic evidence collection failure")
+        return (EvidenceArtifact(
+            self.name, data={"node_id": node_id, "input_count": len(inputs)},
+            required=self.required,
+        ),)
+
+
 class SyntheticActionProvider:
     """Registers only into the supplied registry; no global catalog mutation."""
     def __init__(self, *, evidence_status: str = "available") -> None:

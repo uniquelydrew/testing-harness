@@ -14,7 +14,7 @@ from automation_harness.core.completion import await_step_completion
 from automation_harness.core.component_repository import ComponentRepository, ComponentRepositoryError
 from automation_harness.core.reusable_step_expansion import expand_reusable_steps
 from automation_harness.core.reusable_steps import ReusableStepDefinition
-from automation_harness.core.extensions import ActionProvider, compose_step_registry, provider_validation_issues
+from automation_harness.core.extensions import ActionProvider, BuiltinActionProvider, EvidenceProvider, compose_step_registry, provider_validation_issues
 from automation_harness.core.step_registry import StepRegistry
 from automation_harness.core.test_context import TestContext
 from automation_harness.core.test_plan import ManagedExecutionQueue, repository_from_plan, validate_plan, validate_plan_components, validate_plan_execution
@@ -56,6 +56,7 @@ def execute_plan(
     source_plan_path: Path | None = None,
     registry: StepRegistry | None = None,
     action_providers: tuple[ActionProvider, ...] = (),
+    evidence_providers: tuple[EvidenceProvider, ...] = (),
 ) -> RunResult:
     """Execute a validated declarative or compiled TestPlan using installed steps.
 
@@ -83,7 +84,9 @@ def execute_plan(
 
     # A caller-supplied catalog is execution-scoped.  The legacy catalog is
     # copied so project execution cannot mutate process-global registrations.
+    using_compatibility_catalog = registry is None
     registry = registry or compose_step_registry(*action_providers)
+    active_action_providers = ((BuiltinActionProvider(),) if using_compatibility_catalog else ()) + action_providers
     initial_variables = dict(plan.variables)
     if variable_overrides:
         initial_variables.update(variable_overrides)
@@ -114,7 +117,7 @@ def execute_plan(
                 backend_capabilities=backend.capabilities,
                 allowed_step_risks=backend.allowed_step_risks,
                 mode=execution_mode,
-                validate_components=not action_providers,
+                validate_components=False,
             )
             components, issues = prepared.repository, list(prepared.issues)
         else:
@@ -122,10 +125,10 @@ def execute_plan(
                 runtime_plan, canonical_repository=compiled_artifact.component_repository(), registry=registry,
                 backend_capabilities=backend.capabilities, allowed_step_risks=backend.allowed_step_risks,
                 mode="portable",
-                validate_components=not action_providers,
+                validate_components=False,
             )
             components, issues = prepared.repository, list(prepared.issues)
-        issues.extend(provider_validation_issues(runtime_plan, registry, action_providers))
+        issues.extend(provider_validation_issues(runtime_plan, registry, active_action_providers, components))
     except Exception as exc:
         result.validation_errors = ["plan qualification: %s: %s" % (type(exc).__name__, exc)]
         result.exit_code = 2
@@ -178,6 +181,7 @@ def execute_plan(
             globals=variables,
         )
         backend.configure_context(context, backend_env)
+        active_evidence_providers = tuple(backend.evidence_providers()) + tuple(evidence_providers)
         _write_catalog(artifacts.root, registry)
         _write_execution_state(artifacts.root, queue)
 
@@ -233,6 +237,8 @@ def execute_plan(
                                         evidence_status="unavailable", expected_components=0,
                                         captured_components=0, components=[],
                                         diagnostic="%s: %s" % (type(evidence_error).__name__, evidence_error))
+                    _collect_provider_evidence(context, active_evidence_providers, node_id, resolved_inputs)
+                    _require_evidence(context, node_id)
                     invocation = context.run_step_detailed(
                         definition.name,
                         **resolved_inputs,
@@ -343,6 +349,23 @@ def _require_evidence(context: TestContext, node_id: str) -> None:
             for artifact in missing
         )
         raise RuntimeError("required evidence is unavailable or invalid: " + details)
+
+
+def _collect_provider_evidence(context: TestContext, providers, node_id: str, inputs: Mapping[str, Any]) -> None:
+    """Collect each provider independently; required failures become artifacts."""
+    from automation_harness.models.evidence_artifact import EvidenceArtifact
+    for provider in providers:
+        name = str(getattr(provider, "name", type(provider).__name__))
+        required = bool(getattr(provider, "required", False))
+        try:
+            artifacts = provider.collect(context, node_id, dict(inputs))
+            for artifact in artifacts:
+                context.publish_evidence(artifact)
+        except Exception as exc:
+            context.publish_evidence(EvidenceArtifact(
+                kind=name, status="unavailable", required=required,
+                diagnostic="%s: %s" % (type(exc).__name__, exc),
+            ))
 
 
 def _write_execution_state(run_dir: Path, queue: ManagedExecutionQueue) -> None:
