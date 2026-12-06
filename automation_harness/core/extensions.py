@@ -5,6 +5,8 @@ modules.  Applications compose providers at their edge, per execution.
 """
 from __future__ import annotations
 
+import importlib
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Protocol, Sequence
 
 from automation_harness.core.step_registry import StepRegistry, default_step_registry
@@ -58,6 +60,42 @@ class EvidenceProvider(Protocol):
     required: bool
 
     def collect(self, context: Any, node_id: str, inputs: dict[str, Any]) -> Iterable[Any]: ...
+
+
+@dataclass(frozen=True)
+class RuntimeComposition:
+    """Explicit application-edge composition for CLI and host integrations."""
+
+    backend_providers: tuple[BackendProvider, ...] = ()
+    action_providers: tuple[ActionProvider, ...] = ()
+    evidence_providers: tuple[EvidenceProvider, ...] = ()
+
+    def backend_registry(self) -> BackendRegistry:
+        registry = BackendRegistry()
+        for provider in self.backend_providers:
+            provider.register_backends(registry)
+        return registry
+
+
+def load_runtime_compositions(specifications: Iterable[str]) -> RuntimeComposition:
+    """Load explicit ``module:factory`` composition specifications.
+
+    Factories are evaluated only at the application edge. Generic execution
+    remains independent of module discovery and backend naming.
+    """
+    backend_providers, action_providers, evidence_providers = [], [], []
+    for specification in specifications:
+        module_name, separator, attribute = specification.partition(":")
+        if not separator or not module_name or not attribute:
+            raise ValueError("composition must use module:factory syntax")
+        factory = getattr(importlib.import_module(module_name), attribute)
+        composition = factory()
+        if not isinstance(composition, RuntimeComposition):
+            raise TypeError("composition factory %s must return RuntimeComposition" % specification)
+        backend_providers.extend(composition.backend_providers)
+        action_providers.extend(composition.action_providers)
+        evidence_providers.extend(composition.evidence_providers)
+    return RuntimeComposition(tuple(backend_providers), tuple(action_providers), tuple(evidence_providers))
 
 
 class BuiltinActionProvider:

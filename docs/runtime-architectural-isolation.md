@@ -38,6 +38,13 @@ Required `EvidenceArtifact`s are enforced by the common execution path and are
 rendered by the normal HTML report. Cooperative backend cancellation is also
 recorded and transitions unstarted nodes to `cancelled` before cleanup.
 
+The CLI composition boundary accepts repeatable `--composition MODULE:FACTORY`
+options. A factory returns `RuntimeComposition`, allowing an additive backend,
+action provider, and evidence provider to execute through the ordinary
+`automation-run test run` path. The synthetic fixture exposes
+`automation_harness.examples.synthetic_composition:composition` as a headless
+example.
+
 ## Qualification evidence and remaining limitation
 
 The headless acceptance and regression suite is exercised in the current
