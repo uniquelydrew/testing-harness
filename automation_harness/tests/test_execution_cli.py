@@ -59,6 +59,25 @@ def test_cli_loads_an_explicit_headless_domain_composition(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["exit_code"] == 0
 
 
+def test_bundle_cli_loads_an_extension_backend_from_its_composition(tmp_path, capsys):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tmp_path / "manifest.yaml").write_text(
+        """name: synthetic-bundle
+version: 1
+requires: []
+backend: {kind: synthetic-measurement, composition: automation_harness.examples.synthetic_composition:composition}
+tests:
+  - tests/test_ok.py
+""", encoding="utf-8",
+    )
+    (tests / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    assert main([
+        "run", str(tmp_path), "--runs-dir", str(tmp_path / "runs"),
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["exit_code"] == 0
+
+
 def test_batch_and_project_run_persist_and_expose_project_execution(tmp_path, capsys):
     first = _plan(tmp_path / "first.ahplan", "First")
     second = _plan(tmp_path / "second.ahplan", "Second")

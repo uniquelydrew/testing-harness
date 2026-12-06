@@ -54,7 +54,11 @@ def _backend(name: str, args: argparse.Namespace, backend_config: dict | None = 
             display_mode=getattr(args, "gtk_demo_display", "virtual"),
         )
     try:
-        return _composition(args).backend_registry().create(name)
+        specifications = list(getattr(args, "compositions", ()) or ())
+        declared = (backend_config or {}).get("composition")
+        if isinstance(declared, str) and declared.strip() and declared not in specifications:
+            specifications.append(declared)
+        return load_runtime_compositions(specifications).backend_registry().create(name)
     except ValueError:
         raise ValueError(name) from None
 
@@ -112,7 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate = sub.add_parser("validate", help="statically validate a test bundle without starting a backend")
     validate.add_argument("bundle", type=Path)
-    validate.add_argument("--backend", choices=_BACKEND_CHOICES)
+    validate.add_argument("--backend")
+    validate.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY")
     _add_reference_options(validate)
     _add_gtk_demo_options(validate)
 
@@ -247,7 +252,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="validate and execute a bundle")
     run.add_argument("bundle", type=Path)
-    run.add_argument("--backend", choices=_BACKEND_CHOICES)
+    run.add_argument("--backend")
+    run.add_argument("--composition", dest="compositions", action="append", default=[], metavar="MODULE:FACTORY")
     run.add_argument("--runs-dir", type=Path, default=_default_runs_dir())
     run.add_argument("-v", "--verbose", action="store_true")
     run.add_argument(

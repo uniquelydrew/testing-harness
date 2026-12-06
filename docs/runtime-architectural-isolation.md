@@ -47,6 +47,11 @@ example. The pytest adapter accepts the matching repeatable
 `--ah-composition MODULE:FACTORY` option, and the same synthetic domain is
 exercised through both public execution interfaces.
 
+Bundle manifests may declare an extension `backend.kind` when they also declare
+`backend.composition` using the same `MODULE:FACTORY` syntax. Undeclared
+application-launch backend kinds remain rejected, preserving the legacy safety
+boundary.
+
 ## Qualification evidence and remaining limitation
 
 The headless acceptance and regression suite is exercised in the current
